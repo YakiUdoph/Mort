@@ -8,7 +8,7 @@ import type { AddressInfo } from 'node:net';
 
 interface Set_ { type: string; weight_kg: number | null; reps: number | null; rep_range: unknown; distance_meters: number | null; duration_seconds: number | null; custom_metric: number | null }
 export interface FakeExercise { exercise_template_id: string; superset_id: number | null; rest_seconds: number | null; notes: string[]; sets: Set_[] }
-export interface FakeRoutine { id: string; owner: string; title: string; folder_id: number | null; updated_at: string; hiddenNotes: string | null; exercises: FakeExercise[] }
+export interface FakeRoutine { id: string; owner: string; title: string; folder_id: number | null; updated_at: string; hiddenNotes: string | null; exercises: FakeExercise[]; /** Fields to answer with instead, to imitate data Mort can't read. */ raw?: Record<string, unknown> }
 
 export const TEMPLATES = [
   { id: 'BB-BENCH', title: 'Bench Press (Barbell)', type: 'weight_reps', equipment: 'barbell' },
@@ -27,7 +27,9 @@ export const exercise = (id: string, sets: Set_[], extra: Partial<FakeExercise> 
   exercise_template_id: id, superset_id: null, rest_seconds: 90, notes: [], sets, ...extra,
 });
 
-type Fault = 'status:429' | 'status:500' | 'status:400' | 'drop-before' | 'drop-after' | 'empty-body';
+/** A refusal with a body. It gets the access token, to imitate a service that repeats it. */
+interface Refusal { status: number; body: (token: string) => unknown }
+type Fault = 'status:429' | 'status:500' | 'status:400' | 'drop-before' | 'drop-after' | 'empty-body' | Refusal;
 
 export async function startFakeHevy(port = 0) {
   const routines: FakeRoutine[] = [];
@@ -37,7 +39,8 @@ export async function startFakeHevy(port = 0) {
   const faults: { method: string; fault: Fault }[] = [];
   const calls: { method: string; path: string; body: unknown }[] = [];
   const opts = { freeLimit: 4, expiresIn: 3600, extraRoutineField: false, putClearsHiddenNotes: true, user: 'user-a', tamperNextWrite: false };
-  const hooks: { onEdit: (() => void) | null; duringWrite: (() => void) | null } = { onEdit: null, duringWrite: null };
+  const hooks: { onEdit: (() => void) | null; duringWrite: (() => void) | null; refuseToken: ((form: URLSearchParams) => { status: number; body: unknown }) | null } =
+    { onEdit: null, duringWrite: null, refuseToken: null };
   let clock = Date.parse('2026-12-30T08:00:00Z');
   const tick = () => new Date((clock += 1000)).toISOString();
 
@@ -49,6 +52,7 @@ export async function startFakeHevy(port = 0) {
       notes: e.notes.join('\n') || null, pinned_notes: e.notes.map((content) => ({ id: randomUUID(), content, created_at: r.updated_at })),
       exercise_template_id: e.exercise_template_id, superset_id: e.superset_id, sets: e.sets.map((s, i) => ({ index: i, ...s })),
     })),
+    ...r.raw,
   });
 
   /** Rejects anything the documented request schema doesn't list, plus folder_id on PUT (reported by another client). */
@@ -104,6 +108,8 @@ export async function startFakeHevy(port = 0) {
     }
     if (url.pathname === '/api/token') {
       const f = new URLSearchParams(text);
+      const refusal = hooks.refuseToken?.(f);
+      if (refusal) return json(refusal.status, refusal.body);
       if (f.get('client_id') !== 'fixture-client' || f.get('client_secret') !== 'fixture-secret') return json(401, { error: 'invalid_client' });
       const isCode = f.get('grant_type') === 'authorization_code';
       const from = isCode ? codes : refresh;
@@ -125,6 +131,7 @@ export async function startFakeHevy(port = 0) {
     const i = faults.findIndex((f) => f.method === method);
     const fault = i >= 0 ? faults.splice(i, 1)[0]!.fault : null;
     if (fault === 'drop-before') return void req.socket.destroy();
+    if (typeof fault === 'object' && fault) return json(fault.status, fault.body(req.headers.authorization!.replace('Bearer ', '')));
     if (fault?.startsWith('status:')) return json(Number(fault.slice(7)));
     const reply = (status: number, r: FakeRoutine) => {
       const during = hooks.duringWrite;
@@ -182,6 +189,10 @@ export async function startFakeHevy(port = 0) {
     set duringWrite(fn: () => void) {
       hooks.duringWrite = fn;
     },
+    /** Answers every token request with a refusal built from the form it received. */
+    set refuseToken(fn: (form: URLSearchParams) => { status: number; body: unknown }) {
+      hooks.refuseToken = fn;
+    },
     set onEdit(fn: () => void) {
       hooks.onEdit = fn;
     },
@@ -195,6 +206,7 @@ export async function startFakeHevy(port = 0) {
       change(r);
       r.updated_at = tick();
     },
+    issued: () => [...access.keys(), ...refresh.keys()],
     writes: () => calls.filter((c) => c.method !== 'GET'),
     expireAccess: () => access.clear(),
     revoke() {

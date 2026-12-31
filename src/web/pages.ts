@@ -1,6 +1,6 @@
 import type { Outcome, RowPlan } from '../core/compare.ts';
 import { REP_TYPES, isStraight } from '../core/content.ts';
-import type { ExerciseTemplate, Routine, RoutineExercise, RoutineSet } from '../hevy/types.ts';
+import type { ExerciseTemplate, Routine, RoutineExercise, RoutineList, RoutineSet, UnreadableRoutine } from '../hevy/types.ts';
 import type { Check } from '../service.ts';
 import type { CreateChange, Link, Operation } from '../store.ts';
 import { html } from './html.ts';
@@ -11,7 +11,7 @@ import { load } from './units.ts';
 export const CSS = `
 :root{color-scheme:light;--ink:#1d211c;--soft:#5b6158;--paper:#faf7f1;--card:#fff;--line:#ddd6c8;--green:#1f5a3c;--amber:#8a5200;--amber-bg:#fdf1da}
 *{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
-main{max-width:40rem;margin:0 auto;padding:1rem}h1{font-size:1.4rem;line-height:1.25}h2{font-size:1.05rem;margin:1.5rem 0 .5rem}
+main{max-width:40rem;margin:0 auto;padding:1rem;overflow-wrap:break-word}h1{font-size:1.4rem;line-height:1.25}h2{font-size:1.05rem;margin:1.5rem 0 .5rem}
 a{color:var(--green)}ul{padding-left:1.2rem}.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:.9rem;margin:.6rem 0}
 .note{background:var(--amber-bg);border-color:var(--amber)}.note strong{color:var(--amber)}.soft{color:var(--soft)}
 .n{font-variant-numeric:tabular-nums}button,.button{display:inline-block;min-height:44px;padding:.6rem 1rem;border-radius:8px;border:1px solid var(--green);background:var(--green);color:#fff;font:inherit;font-weight:600;text-decoration:none;cursor:pointer}
@@ -60,11 +60,14 @@ ${problem && html`<div class="card note" role="alert"><strong>Not connected.</st
 <p><a class="button" href="/auth/hevy/start">Connect Hevy</a></p>
 <p class="soft">Mort is an independent companion for Hevy, not run by Hevy.</p>`;
 
-export const chooseRoutine = (routines: Routine[]): Html => html`
+const nameOf = (r: UnreadableRoutine) => r.title ?? 'A routine whose name Mort can\'t read';
+
+export const chooseRoutine = ({ routines, unreadable }: RoutineList): Html => html`
 <h1>Choose your main routine</h1>
-${routines.length === 0
+${routines.length + unreadable.length === 0
     ? html`<div class="card"><p>You have no routines yet. In Hevy, open Workout, tap New Routine, add an exercise with three identical sets and save. Then refresh this page.</p></div>`
     : routines.map((r) => html`<div class="card"><strong>${r.title}</strong><br><span class="soft">${r.exercises.length} exercises</span><br><a href="/setup/${encodeURIComponent(r.id)}">Use this routine</a></div>`)}
+${unreadable.map((r) => html`<div class="card note"><strong>Unavailable: ${nameOf(r)}</strong><br>Hevy's data for this routine isn't in the format Mort expects.<br><span class="soft">${r.reason}</span></div>`)}
 <p><a href="/setup">Refresh</a></p>`;
 
 export interface SetupForm {
@@ -161,7 +164,7 @@ ${k.operationId && html`<p>${writes ? `This edits “${k.home.title}” and noth
 <p><a href="/link">Back</a></p>`;
 }
 
-export const result = (c: Chrome, op: Operation, link: Link | null, candidates: Routine[]): Html => {
+export const result = (c: Chrome, op: Operation, link: Link | null, candidates: Routine[], unreadable: UnreadableRoutine[] = []): Html => {
   const name = op.change.kind === 'create' ? op.change.title : (link?.gymName ?? 'second gym') + ' routine';
   const why = list(op.detail);
   const wrote = op.change.kind === 'create' || op.change.expected !== undefined;
@@ -182,6 +185,7 @@ export const result = (c: Chrome, op: Operation, link: Link | null, candidates: 
       return html`<h1 role="status">Checking Hevy</h1>${why}<p>Mort doesn't know yet whether this was saved, and won't send it again until it does.</p>
 ${candidates.map((r) => html`<div class="card"><strong>${r.title}</strong><br>This new routine matches what Mort sent.<br>
 ${post(c, `/op/${op.id}/check`, 'This is the new copy', false, html`<input type="hidden" name="candidate" value="${r.id}">`)}</div>`)}
+${unreadable.map((r) => html`<div class="card note"><strong>${nameOf(r)}</strong><br>This routine is new, but Mort can't read it, so it could be the copy. Look at it in Hevy.<br><span class="soft">${r.reason}</span></div>`)}
 <p>${post(c, `/op/${op.id}/check`, 'Check again', candidates.length > 0)}</p>
 ${op.change.kind === 'create' && candidates.length === 0 && op.status === 'uncertain' && html`<p>If you've looked in Hevy and there is no new routine, you can go back to setup.</p><p>${post(c, `/op/${op.id}/abandon`, 'It isn\'t in Hevy', true)}</p>`}`;
     case 'ready':

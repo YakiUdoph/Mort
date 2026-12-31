@@ -4,7 +4,7 @@
   "private": true,
   "description": "Keep a second-gym Hevy routine current when the main routine changes.",
   "type": "module",
-  "engines": { "node": ">=24" },
+  "engines": { "node": ">=26" },
   "scripts": {
     "setup:env": "node tools/setup-env.ts",
     "dev": "node --env-file=.env src/server.ts",

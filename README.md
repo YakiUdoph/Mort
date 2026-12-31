@@ -10,7 +10,7 @@ Mort is an independent companion for Hevy, not run or endorsed by Hevy.
 
 ## Run it
 
-You need Node 26 and a Hevy account. Mort has no runtime packages.
+You need Node 26 or newer and a Hevy account. Mort has no runtime packages.
 
 1. In the [Hevy developer portal](https://developers.hevy.com/apps), create an app with the redirect URI `http://localhost:4310/auth/hevy/callback` and two scopes, `modify-routine` and `read-exercise`.
 2. Install the type checker and create your settings file:

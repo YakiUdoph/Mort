@@ -247,6 +247,106 @@ test('free account limit, 429 and 400 are told apart and save nothing', async ()
   assert.equal(t.hevy.routines.length, 4);
 });
 
+const refuse = (error: string | ((token: string) => string)) =>
+  ({ status: 400, body: (token: string) => ({ error: typeof error === 'string' ? error : error(token) }) });
+const said = () => t.evidence().entries.filter((e) => e.event === 'request' && e.status === 400).map((e) => e.said);
+
+test('a 400 on create or update: Hevy\'s own words are on the result page and in the evidence log', async () => {
+  await b.connect();
+  t.hevy.faults.push({ method: 'POST', fault: refuse('routine.exercises[0].rest_seconds must be an integer') });
+  const created = await create();
+  assert.match(created.text, /Nothing was saved/);
+  assert.match(created.text, /Hevy said: “routine\.exercises\[0\]\.rest_seconds must be an integer”/);
+  await create();
+  addSet(main);
+  t.hevy.faults.push({ method: 'PUT', fault: refuse('Too many sets') });
+  const updated = await b.submit(await check(), /apply$/);
+  assert.match(updated.text, /Nothing was saved/);
+  assert.match(updated.text, /Hevy said: “Too many sets”/);
+  assert.match((await b.get(updated.url)).text, /Too many sets/, 'still there after a refresh');
+  assert.deepEqual(said(), ['routine.exercises[0].rest_seconds must be an integer', 'Too many sets']);
+});
+
+test('a 400 while reading back: the page says why, without claiming nothing was saved', async () => {
+  const home = await linkUp();
+  addSet(main);
+  const review = await check();
+  t.hevy.duringWrite = () => t.hevy.faults.push({ method: 'GET', fault: refuse('Invalid request') });
+  const lost = await b.submit(review, /apply$/);
+  assert.match(lost.text, /couldn&#39;t read it back yet\. Hevy said: “Invalid request”/);
+  assert.doesNotMatch(lost.text, /Nothing was saved/);
+  assert.equal(home.exercises[0]!.sets.length, 4);
+  assert.match((await b.submit(lost, /check$/)).text, /Saved and checked/);
+});
+
+test('a 400 that repeats a token, note, title or weight: none of it reaches the log', async () => {
+  const home = await linkUp();
+  t.hevy.edit(home, (r) => { r.exercises[0]!.notes = ['Neutral grip @home']; });
+  addSet(main);
+  t.hevy.faults.push({
+    method: 'PUT',
+    fault: refuse((token) => `Bearer ${token}: <b>Push (Home)</b> pinned_notes[0].content "Neutral grip @ho..." on Bench Press (Dumbbell) DB-BENCH at 12 kg is invalid`),
+  });
+  const done = await b.submit(await check(), /apply$/);
+  assert.match(done.text, /Bearer \[removed\]: &lt;b&gt;Push \(Home\)&lt;\/b&gt;/, 'escaped, and the token is gone from the page too');
+  assert.match(done.text, /Neutral grip/, 'the lifter can see their own note');
+  const [line] = said();
+  assert.match(String(line), /pinned_notes\[0\]\.content/);
+  assert.match(String(line), /kg is invalid$/);
+  assert.doesNotMatch(String(line), /push|home|neutral|grip|bench|dumbbell|\b12\b/i);
+  const { raw } = t.evidence();
+  for (const token of t.hevy.issued()) assert.ok(!raw.includes(token) && !done.text.includes(token));
+  assert.doesNotMatch(raw, /Neutral|Bench Press|Pause on the chest/);
+});
+
+test('a long 400 is cut to 200 characters on the page and in the log', async () => {
+  await b.connect();
+  t.hevy.faults.push({ method: 'POST', fault: refuse('bad '.repeat(500)) });
+  const shown = /Hevy said: “([^”]*)”/.exec((await create()).text)![1]!;
+  assert.equal(shown.length, 200);
+  assert.equal(String(said()[0]).length, 200);
+});
+
+test('a routine that can\'t be read is listed as unavailable with the reason, and the others still work', async () => {
+  t.hevy.opts.freeLimit = 99;
+  t.hevy.add('user-a', 'Odd sets', [exercise('OHP', [set(40), set(40, 8, { type: 'mystery' })])]);
+  t.hevy.add('user-a', 'No list', pushDay(), { raw: { exercises: null } });
+  t.hevy.add('user-a', '', pushDay(), { raw: { title: 7 } });
+  t.hevy.add('user-a', 'Legs', pushDay());
+  await b.connect();
+  const list = await b.get('/setup');
+  assert.equal(list.status, 200);
+  assert.equal(list.text.match(/Use this routine/g)?.length, 2);
+  assert.match(list.text, /Legs/);
+  assert.match(list.text, /Unavailable: Odd sets<[\s\S]*exercise 1, set 2, type: unknown set type/);
+  assert.match(list.text, /Unavailable: No list<[\s\S]*exercises: expected a list/);
+  assert.match(list.text, /Unavailable: A routine whose name Mort can&#39;t read<[\s\S]*title: expected text/);
+  assert.match((await create()).text, /Saved and checked/, 'an unreadable routine doesn\'t block setup');
+});
+
+test('only unreadable routines: they are shown, and the account isn\'t called empty', async () => {
+  main.raw = { exercises: null };
+  await b.connect();
+  const list = await b.get('/setup');
+  assert.match(list.text, /Unavailable: Push</);
+  assert.doesNotMatch(list.text, /You have no routines yet/);
+});
+
+test('uncertain create: a new routine Mort can\'t read is pointed out, an older one isn\'t', async () => {
+  t.hevy.add('user-a', 'Old odd one', pushDay(), { raw: { exercises: null } });
+  await b.connect();
+  t.hevy.faults.push({ method: 'POST', fault: 'drop-after' });
+  const lost = await create();
+  const copy = t.hevy.routines.find((r) => r.title === 'Push (Home)')!;
+  copy.raw = { exercises: null };
+  const look = await b.submit(lost, /check$/);
+  assert.match(look.text, /Push \(Home\)<\/strong><br>This routine is new, but Mort can't read it/);
+  assert.doesNotMatch(look.text, /Old odd one|This is the new copy/);
+  delete copy.raw;
+  assert.match((await b.submit(await b.submit(look, /check$/), /check$/)).text, /Saved and checked/);
+  assert.equal(t.hevy.writes().length, 1);
+});
+
 test('a field Mort does not know blocks the write by name', async () => {
   await linkUp();
   addSet(main);

@@ -1,5 +1,5 @@
 import { SET_TYPES } from './types.ts';
-import type { ExerciseTemplate, RepRange, Routine, RoutineExercise, RoutineSet, SetType } from './types.ts';
+import type { ExerciseTemplate, RepRange, Routine, RoutineExercise, RoutineSet, SetType, UnreadableRoutine } from './types.ts';
 
 /**
  * Hevy's PUT replaces a routine. Anything we cannot read back, or do not recognise,
@@ -125,6 +125,17 @@ export function parseRoutine(v: unknown): Routine {
   if ('notes' in o) routine.notes = o.notes === null ? null : str(o.notes, 'routine.notes');
   routine.fidelity = [...fidelity];
   return routine;
+}
+
+/** Turns `routine.exercises[0].sets[1].type: unknown set type` into `exercise 1, set 2, type: unknown set type`. */
+export function unreadable(v: unknown, e: ContractError): UnreadableRoutine {
+  const text = (x: unknown) => (typeof x === 'string' && x.trim() !== '' ? x : null);
+  const reason = e.message
+    .replace(/^routine\./, '')
+    .replace(/\b(exercise|set|pinned_note)s\[(\d+)\]/g, (_, what: string, i: string) => `${what} ${Number(i) + 1}`)
+    .replaceAll('.', ', ')
+    .replaceAll('_', ' ');
+  return { id: isObj(v) ? text(v.id) : null, title: isObj(v) ? text(v.title) : null, reason };
 }
 
 /** The spec documents `{routine: {...}}`. Bare objects and one-item lists have been seen by other clients. */

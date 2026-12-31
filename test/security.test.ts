@@ -28,6 +28,34 @@ test('declined consent is explained and stores nothing', async () => {
   assert.match((await b.get('/setup')).text, /Connect Hevy/);
 });
 
+test('a failed sign-in shows Hevy\'s error code and logs it, but never a code, token or secret', async () => {
+  const start = async () => new URL((await b.request('/auth/hevy/start')).headers.get('location')!).searchParams.get('state')!;
+  const log = () => t.evidence().entries.filter((e) => e.event === 'oauth').at(-1)!;
+
+  const returned = await b.get(`/auth/hevy/callback?error=invalid_scope&state=${await start()}`);
+  assert.match(returned.text, /Hevy&#39;s error code: invalid_scope/);
+  assert.deepEqual([log().result, log().said], ['not_completed', 'invalid_scope']);
+
+  const badCode = await b.get(`/auth/hevy/callback?code=not-a-real-code&state=${await start()}`);
+  assert.match(badCode.text, /Hevy&#39;s error code: invalid_grant/);
+  assert.deepEqual([log().result, log().status, log().said], ['exchange_failed', 400, 'invalid_grant']);
+
+  t.cfg.oauth.clientSecret = 'wrong-secret';
+  assert.match((await b.connect()).page.text, /Hevy&#39;s error code: invalid_client/);
+  assert.deepEqual([log().status, log().said], [401, 'invalid_client']);
+
+  t.hevy.refuseToken = (f) => ({ status: 500, body: { error: `boom ${f.get('code')} ${f.get('client_secret')} ${'x'.repeat(300)}` } });
+  const { page, href } = await b.connect();
+  assert.match(page.text, /Hevy&#39;s error code: boom \[removed\] \[removed\] x+…/);
+  assert.equal(String(log().said).length, 200);
+  for (const secret of [new URL(href).searchParams.get('code')!, 'wrong-secret', 'not-a-real-code']) {
+    assert.ok(!t.evidence().raw.includes(secret) && !page.text.includes(secret));
+  }
+
+  t.hevy.refuseToken = () => ({ status: 400, body: {} });
+  assert.doesNotMatch((await b.connect()).page.text, /error code/, 'no code given, none claimed');
+});
+
 test('Connect works when Hevy redirects between its own hosts', async () => {
   const start = await b.request('/auth/hevy/start');
   const first = await fetch(start.headers.get('location')!, { redirect: 'manual' });

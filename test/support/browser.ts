@@ -1,6 +1,9 @@
 import { randomBytes } from 'node:crypto';
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createApp } from '../../src/app.ts';
 import type { Config } from '../../src/config.ts';
 import { startFakeHevy, startOldHost } from './fake-hevy.ts';
@@ -29,11 +32,25 @@ export async function startApp() {
   // Every test signs in through a redirecting host, because the real Hevy has one.
   const oldHost = await startOldHost(hevy.url);
   const port = await freePort();
-  const cfg = fixtureConfig(port, hevy.url, oldHost.url);
+  const evidenceDir = mkdtempSync(join(tmpdir(), 'mort-evidence-'));
+  const cfg = { ...fixtureConfig(port, hevy.url, oldHost.url), evidenceDir };
   const logs: string[] = [];
   const app = createApp(cfg, (l) => logs.push(l));
   await new Promise<void>((r) => app.server.listen(port, 'localhost', r));
-  return { hevy, app, cfg, logs, close: async () => { await app.close(); await oldHost.close(); await hevy.close(); } };
+  return {
+    hevy, app, cfg, logs,
+    /** The evidence log as written to disk, raw and as entries. */
+    evidence() {
+      const raw = readdirSync(evidenceDir).map((f) => readFileSync(join(evidenceDir, f), 'utf8')).join('');
+      return { raw, entries: raw.split('\n').filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>) };
+    },
+    async close() {
+      await app.close();
+      await oldHost.close();
+      await hevy.close();
+      rmSync(evidenceDir, { recursive: true });
+    },
+  };
 }
 
 export interface Page { status: number; url: string; text: string }

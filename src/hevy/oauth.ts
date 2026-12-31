@@ -1,4 +1,5 @@
 import { HevyError } from './client.ts';
+import { forPage } from './said.ts';
 
 export interface OAuthConfig {
   clientId: string;
@@ -42,10 +43,18 @@ async function tokenRequest(cfg: OAuthConfig, params: Record<string, string>): P
     // The request may have been processed: codes and refresh tokens are single use.
     throw new HevyError('network', null, true);
   }
-  if (res.status >= 500) throw new HevyError('server', res.status, true);
-  if (res.status === 429) throw new HevyError('rate_limited', 429);
-  if (!res.ok) throw new HevyError('auth', res.status);
-  const json: unknown = await res.json().catch(() => null);
+  const text = await res.text().catch(() => '');
+  let json: unknown = null;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    // Handled below, as an answer Mort can't use.
+  }
+  if (!res.ok) {
+    const code = forPage(json ?? text, [cfg.clientSecret, cfg.clientId, params.code ?? '', params.refresh_token ?? '']);
+    if (res.status >= 500) throw new HevyError('server', res.status, true, code);
+    throw new HevyError(res.status === 429 ? 'rate_limited' : 'auth', res.status, false, code);
+  }
   if (typeof json !== 'object' || json === null) throw new HevyError('bad_response', res.status, true);
   return json as Record<string, unknown>;
 }

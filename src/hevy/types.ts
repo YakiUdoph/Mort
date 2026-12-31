@@ -38,6 +38,18 @@ export interface Routine {
   fidelity: string[];
 }
 
+/** A routine in the lifter's list whose data Mort can't read. */
+export interface UnreadableRoutine {
+  id: string | null;
+  title: string | null;
+  reason: string;
+}
+
+export interface RoutineList {
+  routines: Routine[];
+  unreadable: UnreadableRoutine[];
+}
+
 export interface ExerciseTemplate {
   id: string;
   title: string;

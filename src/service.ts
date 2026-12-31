@@ -5,7 +5,7 @@ import { createBody, draftTarget, plannedTarget, unwritable, updateBody } from '
 import type { Recorder } from './evidence.ts';
 import { HevyError } from './hevy/client.ts';
 import type { HevyClient } from './hevy/client.ts';
-import type { ExerciseTemplate, Routine } from './hevy/types.ts';
+import type { ExerciseTemplate, Routine, UnreadableRoutine } from './hevy/types.ts';
 import type { CreateChange, Link, Operation, Store, UpdateChange } from './store.ts';
 import { ReconnectNeeded } from './tokens.ts';
 
@@ -23,6 +23,14 @@ export interface SwapInput {
   index: number;
   templateId: string;
   weightKg: number | null;
+}
+
+export interface Reconciled {
+  op: Operation;
+  /** New routines that match what Mort sent. */
+  candidates: Routine[];
+  /** New routines Mort can't read, so one of them could be the copy. */
+  unreadable: UnreadableRoutine[];
 }
 
 export interface Check {
@@ -190,11 +198,12 @@ export class Service {
       this.#store.setOperation(op, 'stale', ['Your main routine changed after this preview.']);
       return;
     }
-    change.knownIds = (await client.listRoutines()).map((r) => r.id);
+    const { routines, unreadable } = await client.listRoutines();
+    change.knownIds = [...routines, ...unreadable].flatMap((r) => r.id ?? []);
     this.#store.setOperation(op, 'pending', [], change);
     let id: string | null;
     try {
-      id = await client.createRoutine(createBody(change.title, change.folderId, change.exercises));
+      id = await client.createRoutine(createBody(change.title, change.folderId, change.exercises), change.exercises);
     } catch (e) {
       this.#settleFailedWrite(op, change, e);
       return;
@@ -213,8 +222,8 @@ export class Service {
     let got: Routine;
     try {
       got = await this.#clientFor(op.ownerId).getRoutine(id);
-    } catch {
-      this.#store.setOperation(op, 'uncertain', ['The routine was sent, but Mort couldn\'t read it back yet.'], change);
+    } catch (e) {
+      this.#store.setOperation(op, 'uncertain', [`The routine was sent, but Mort couldn't read it back yet.${hevySaid(e)}`], change);
       return;
     }
     const diffs = diffRoutine({ title: change.title, exercises: change.exercises }, got);
@@ -262,7 +271,7 @@ export class Service {
     change.nextRows = advance(link.rows, plan, settled, main, wanted);
     this.#store.setOperation(op, 'pending', [], change);
     try {
-      await this.#clientFor(op.ownerId).updateRoutine(link.targetId, updateBody(home, exercises));
+      await this.#clientFor(op.ownerId).updateRoutine(link.targetId, updateBody(home, exercises), exercises);
     } catch (e) {
       this.#settleFailedWrite(op, change, e);
       return;
@@ -276,8 +285,8 @@ export class Service {
     let got: Routine;
     try {
       got = await this.#clientFor(op.ownerId).getRoutine(link.targetId);
-    } catch {
-      this.#store.setOperation(op, 'uncertain', ['The change was sent, but Mort couldn\'t read it back yet.'], change);
+    } catch (e) {
+      this.#store.setOperation(op, 'uncertain', [`The change was sent, but Mort couldn't read it back yet.${hevySaid(e)}`], change);
       return;
     }
     const diffs = diffRoutine(expected, got);
@@ -302,11 +311,12 @@ export class Service {
    * Settles a write whose answer was lost, using reads only. A create is never sent again: the
    * lifter confirms which routine is the new one.
    */
-  async reconcile(ownerId: string, operationId: string, confirmedId?: string): Promise<{ op: Operation; candidates: Routine[] }> {
+  async reconcile(ownerId: string, operationId: string, confirmedId?: string): Promise<Reconciled> {
     const op = this.#store.operation(ownerId, operationId);
     if (!op) throw new Stop('That change is no longer available.');
-    if (!['pending', 'uncertain'].includes(op.status) || this.#sending.has(op.id)) return { op, candidates: [] };
+    if (!['pending', 'uncertain'].includes(op.status) || this.#sending.has(op.id)) return { op, candidates: [], unreadable: [] };
     const reload = () => this.#store.operation(ownerId, operationId)!;
+    const settled = (): Reconciled => ({ op: reload(), candidates: [], unreadable: [] });
 
     if (op.change.kind === 'update') {
       const link = this.#store.link(ownerId);
@@ -314,27 +324,29 @@ export class Service {
       // Interrupted before sending: nothing to look for.
       if (!op.change.expected) this.#store.setOperation(op, 'not_saved', ['The change was never sent.']);
       else await this.#verifyUpdate(op, op.change, link);
-      return { op: reload(), candidates: [] };
+      return settled();
     }
 
     const { change } = op;
     if (!change.knownIds) {
       this.#store.setOperation(op, 'not_saved', ['The routine was never sent.']);
-      return { op: reload(), candidates: [] };
+      return settled();
     }
     if (change.createdId) {
       await this.#verifyCreate(op, change, change.createdId);
-      return { op: reload(), candidates: [] };
+      return settled();
     }
-    const fresh = (await this.routines(ownerId)).filter((r) => !change.knownIds!.includes(r.id));
-    const candidates = fresh.filter((r) => diffRoutine({ title: change.title, exercises: change.exercises }, r).length === 0);
+    const known = change.knownIds;
+    const all = await this.routines(ownerId);
+    const unreadable = all.unreadable.filter((r) => r.id === null || !known.includes(r.id));
+    const candidates = all.routines.filter((r) => !known.includes(r.id) && diffRoutine({ title: change.title, exercises: change.exercises }, r).length === 0);
     if (confirmedId !== undefined) {
       if (!candidates.some((r) => r.id === confirmedId)) throw new Stop('That routine doesn\'t match the copy Mort sent.');
       change.createdId = confirmedId;
       await this.#verifyCreate(op, change, confirmedId);
-      return { op: reload(), candidates: [] };
+      return settled();
     }
-    return { op: reload(), candidates };
+    return { op: reload(), candidates, unreadable };
   }
 
   /** The lifter looked in Hevy and the new routine isn't there. Frees them to preview again. */
@@ -357,6 +369,8 @@ export class Service {
   }
 }
 
+const hevySaid = (e: unknown) => (e instanceof HevyError && e.said ? ` Hevy said: “${e.said}”` : '');
+
 /** Says only what Hevy's answer supports. */
 export function explain(e: unknown): string {
   if (e instanceof ReconnectNeeded) return 'Hevy no longer accepts this connection. Connect again.';
@@ -367,7 +381,7 @@ export function explain(e: unknown): string {
       return 'Hevy says you\'ve reached your routine limit. Free accounts can keep 4. Delete one you don\'t need in Hevy, then try again.';
     case 'forbidden': return 'Hevy refused this. Mort may not have the permission it needs.';
     case 'not_found': return 'Hevy can\'t find that routine in your account.';
-    case 'invalid': return 'Hevy didn\'t accept the routine. Nothing was saved.';
+    case 'invalid': return `Hevy didn't accept the routine. Nothing was saved.${hevySaid(e)}`;
     case 'rate_limited': return 'Hevy is limiting requests. Wait 5 minutes, then try again.';
     case 'conflict': return 'Hevy reported a conflict. Mort needs to check what was saved.';
     case 'bad_response': return 'Hevy\'s answer wasn\'t in the format Mort expects.';

@@ -6,6 +6,7 @@ import { safeEqual } from './crypto.ts';
 import { recordExchange, recorder } from './evidence.ts';
 import { HevyClient, HevyError } from './hevy/client.ts';
 import { authorizeUrl, exchangeCode } from './hevy/oauth.ts';
+import { forPage } from './hevy/said.ts';
 import { Service, Stop, explain } from './service.ts';
 import { SESSION_MS, Store } from './store.ts';
 import { ReconnectNeeded, Tokens } from './tokens.ts';
@@ -122,16 +123,20 @@ export function createApp(cfg: Config, log: (line: string) => void = console.log
         send('Connect', pages.connect('You declined in Hevy, so Mort has no access. You can try again any time.'));
         return;
       }
+      const withCode = (sentence: string, said: string) => (said ? `${sentence} Hevy's error code: ${said}` : sentence);
       if (!code) {
-        send('Connect', pages.connect('Hevy didn\'t complete the sign-in. Start again.'), 400);
+        const said = forPage(url.searchParams.get('error') ?? '', []);
+        record('oauth', { result: 'not_completed', ...(said ? { said } : {}) });
+        send('Connect', pages.connect(withCode('Hevy didn\'t complete the sign-in. Start again.', said)), 400);
         return;
       }
       let grant;
       try {
         grant = await exchangeCode(cfg.oauth, code);
       } catch (e) {
-        record('oauth', { result: 'exchange_failed', kind: e instanceof HevyError ? e.kind : 'error' });
-        send('Connect', pages.connect('Hevy didn\'t accept the sign-in. Start again. If it keeps happening, the app may be full or its credentials may be wrong.'), 502);
+        const { kind, status, said } = e instanceof HevyError ? e : { kind: 'error', status: null, said: '' };
+        record('oauth', { result: 'exchange_failed', kind, status, ...(said ? { said } : {}) });
+        send('Connect', pages.connect(withCode('Hevy didn\'t accept the sign-in. Start again. If it keeps happening, the app may be full or its credentials may be wrong.', said)), 502);
         return;
       }
       const owner = store.saveConnection(grant.userId, grant.username, grant);
@@ -213,8 +218,8 @@ export function createApp(cfg: Config, log: (line: string) => void = console.log
         return go(`/op/${id}`);
       }
       if (method === 'POST' && action === 'check') {
-        const { op, candidates } = await service.reconcile(ownerId, id, form.get('candidate') ?? undefined);
-        return send('Result', pages.result(chrome, op, store.link(ownerId), candidates));
+        const { op, candidates, unreadable } = await service.reconcile(ownerId, id, form.get('candidate') ?? undefined);
+        return send('Result', pages.result(chrome, op, store.link(ownerId), candidates, unreadable));
       }
       if (method === 'POST' && action === 'abandon') {
         service.abandonCreate(ownerId, id);

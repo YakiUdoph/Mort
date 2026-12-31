@@ -1,5 +1,6 @@
-import { ContractError, parsePage, parseRoutine, parseTemplate, unwrapRoutine } from './parse.ts';
-import type { CreateRoutineBody, ExerciseTemplate, Routine, UpdateRoutineBody } from './types.ts';
+import { ContractError, parsePage, parseRoutine, parseTemplate, unreadable, unwrapRoutine } from './parse.ts';
+import { forLog, forPage } from './said.ts';
+import type { CreateRoutineBody, ExerciseTemplate, Routine, RoutineList, UpdateRoutineBody } from './types.ts';
 
 export type HevyErrorKind =
   | 'auth' | 'forbidden' | 'routine_limit' | 'not_found' | 'invalid' | 'rate_limited' | 'conflict'
@@ -11,11 +12,14 @@ export class HevyError extends Error {
   readonly status: number | null;
   /** True when a write may have reached Hevy even though we have no usable answer. */
   readonly outcomeUnknown: boolean;
-  constructor(kind: HevyErrorKind, status: number | null, outcomeUnknown = false) {
+  /** Hevy's own words, for the lifter's page only. Can repeat routine contents, so never log it. */
+  readonly said: string;
+  constructor(kind: HevyErrorKind, status: number | null, outcomeUnknown = false, said = '') {
     super(`Hevy request failed: ${kind}${status ? ` (HTTP ${status})` : ''}`);
     this.kind = kind;
     this.status = status;
     this.outcomeUnknown = outcomeUnknown;
+    this.said = said;
   }
 }
 
@@ -25,6 +29,8 @@ export interface Exchange {
   status: number | null;
   ms: number;
   error?: string;
+  /** Hevy's own words, already safe to log. */
+  said?: string;
   body?: unknown;
 }
 
@@ -62,13 +68,14 @@ export class HevyClient {
     this.#opts = opts;
   }
 
-  async #send(method: string, route: string, path: string, body?: unknown): Promise<unknown> {
+  /** `known` is what Mort knows about the routine beyond `body`. It is only used to keep it out of the log. */
+  async #send(method: string, route: string, path: string, body?: unknown, known?: unknown): Promise<unknown> {
     const isWrite = method !== 'GET';
     let token = await this.#tokens.get();
     // A 401 is refused before processing, so one retry with a renewed token cannot duplicate a write.
     for (let attempt = 0; ; attempt++) {
       try {
-        return await this.#once(method, route, path, token, body);
+        return await this.#once(method, route, path, token, body, known);
       } catch (e) {
         if (!(e instanceof HevyError)) throw e;
         if (e.kind === 'auth' && attempt === 0) {
@@ -85,7 +92,7 @@ export class HevyClient {
     }
   }
 
-  async #once(method: string, route: string, path: string, token: string, body?: unknown): Promise<unknown> {
+  async #once(method: string, route: string, path: string, token: string, body?: unknown, known?: unknown): Promise<unknown> {
     const isWrite = method !== 'GET';
     const started = performance.now();
     const report = (e: Omit<Exchange, 'method' | 'route' | 'ms'>) =>
@@ -120,8 +127,10 @@ export class HevyClient {
     }
     if (!res.ok) {
       const kind = kindFor(res.status, json);
-      report({ status: res.status, error: kind, body: json });
-      throw new HevyError(kind, res.status, isWrite && (kind === 'server' || kind === 'conflict'));
+      const answer = kind === 'invalid' ? (json ?? text) : '';
+      const said = forLog(answer, [token], [body, known]);
+      report({ status: res.status, error: kind, ...(said ? { said } : {}), body: json });
+      throw new HevyError(kind, res.status, isWrite && (kind === 'server' || kind === 'conflict'), forPage(answer, [token]));
     }
     report({ status: res.status, body: json });
     return json;
@@ -147,8 +156,18 @@ export class HevyClient {
     }
   }
 
-  listRoutines(): Promise<Routine[]> {
-    return this.#all('/v1/routines', 'routines', 10, parseRoutine);
+  /** One routine Mort can't read doesn't hide the others. */
+  async listRoutines(): Promise<RoutineList> {
+    const out: RoutineList = { routines: [], unreadable: [] };
+    await this.#all('/v1/routines', 'routines', 10, (v) => {
+      try {
+        out.routines.push(parseRoutine(v));
+      } catch (e) {
+        if (!(e instanceof ContractError)) throw e;
+        out.unreadable.push(unreadable(v, e));
+      }
+    });
+    return out;
   }
 
   listTemplates(): Promise<ExerciseTemplate[]> {
@@ -163,13 +182,13 @@ export class HevyClient {
   }
 
   /** Returns the new ID when Hevy provides one. Callers must still read the routine back. */
-  async createRoutine(body: CreateRoutineBody): Promise<string | null> {
-    const raw = unwrapRoutine(await this.#send('POST', '/v1/routines', '/v1/routines', body));
+  async createRoutine(body: CreateRoutineBody, known?: unknown): Promise<string | null> {
+    const raw = unwrapRoutine(await this.#send('POST', '/v1/routines', '/v1/routines', body, known));
     const id = typeof raw === 'object' && raw !== null ? (raw as { id?: unknown }).id : undefined;
     return typeof id === 'string' && id !== '' ? id : null;
   }
 
-  async updateRoutine(id: string, body: UpdateRoutineBody): Promise<void> {
-    await this.#send('PUT', '/v1/routines/{routineId}', `/v1/routines/${encodeURIComponent(id)}`, body);
+  async updateRoutine(id: string, body: UpdateRoutineBody, known?: unknown): Promise<void> {
+    await this.#send('PUT', '/v1/routines/{routineId}', `/v1/routines/${encodeURIComponent(id)}`, body, known);
   }
 }
