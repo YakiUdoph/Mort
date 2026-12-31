@@ -1,5 +1,6 @@
 import { appendFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { HevyError } from './hevy/client.ts';
 import type { Exchange } from './hevy/client.ts';
 
 /** Field names and types only. No values, so routine contents, names and IDs never reach the log. */
@@ -22,6 +23,10 @@ export function recorder(dir: string | null, fixture: boolean): Recorder {
   return (event, data) =>
     appendFileSync(file, `${JSON.stringify({ at: new Date().toISOString(), source: fixture ? 'FIXTURE' : 'hevy', event, ...data })}\n`);
 }
+
+/** Why a sign-in or renewal failed. Those answers hold no routine, and tokens are already gone. */
+export const refusal = (e: unknown) =>
+  e instanceof HevyError ? { kind: e.kind, status: e.status, ...(e.said ? { said: e.said } : {}) } : { kind: 'error', status: null };
 
 export const recordExchange = (rec: Recorder) => ({ body, ...e }: Exchange) =>
   rec('request', { ...e, ...(body === undefined ? {} : { shape: shape(body) }) });

@@ -247,9 +247,9 @@ test('free account limit, 429 and 400 are told apart and save nothing', async ()
   assert.equal(t.hevy.routines.length, 4);
 });
 
-const refuse = (error: string | ((token: string) => string)) =>
-  ({ status: 400, body: (token: string) => ({ error: typeof error === 'string' ? error : error(token) }) });
-const said = () => t.evidence().entries.filter((e) => e.event === 'request' && e.status === 400).map((e) => e.said);
+const refuse = (error: string | ((token: string) => string), status = 400) =>
+  ({ status, body: (token: string) => ({ error: typeof error === 'string' ? error : error(token) }) });
+const said = (status = 400) => t.evidence().entries.filter((e) => e.event === 'request' && e.status === status).map((e) => e.said);
 
 test('a 400 on create or update: Hevy\'s own words are on the result page and in the evidence log', async () => {
   await b.connect();
@@ -265,6 +265,72 @@ test('a 400 on create or update: Hevy\'s own words are on the result page and in
   assert.match(updated.text, /Hevy said: “Too many sets”/);
   assert.match((await b.get(updated.url)).text, /Too many sets/, 'still there after a refresh');
   assert.deepEqual(said(), ['routine.exercises[0].rest_seconds must be an integer', 'Too many sets']);
+});
+
+for (const [status, outcome] of [
+  [403, /Nothing was saved/], [404, /Nothing was saved/], [409, /Checking Hevy/], [422, /Nothing was saved/], [429, /Nothing was saved/], [500, /Checking Hevy/],
+] as const) {
+  test(`a ${status} on update: same outcome as before, with Hevy's words on the page and in the log`, async () => {
+    await linkUp();
+    addSet(main);
+    t.hevy.faults.push({ method: 'PUT', fault: refuse(`Reason ${status}`, status) });
+    const done = await b.submit(await check(), /apply$/);
+    assert.match(done.text, outcome);
+    assert.match(done.text, new RegExp(`Hevy said: “Reason ${status}”`));
+    assert.deepEqual(said(status), [`Reason ${status}`]);
+    assert.equal(t.hevy.writes().length, 1);
+  });
+}
+
+test('a 401: renewed once and saved, and if Hevy still refuses the page says why', async () => {
+  const home = await linkUp();
+  addSet(main);
+  t.hevy.faults.push({ method: 'PUT', fault: refuse('Token expired', 401) });
+  assert.match((await b.submit(await check(), /apply$/)).text, /Saved and checked/);
+  assert.deepEqual(said(401), ['Token expired']);
+  addSet(main);
+  const review = await check();
+  t.hevy.faults.push(...['Token expired', 'App suspended'].map((m) => ({ method: 'PUT', fault: refuse(m, 401) })));
+  const done = await b.submit(review, /apply$/);
+  assert.match(done.text, /Nothing was saved/);
+  assert.match(done.text, /Connect again\. Hevy said: “App suspended”/);
+  assert.equal(home.exercises[0]!.sets.length, 4);
+});
+
+test('the routine limit and a missing routine keep Mort\'s explanation and add Hevy\'s', async () => {
+  const home = await linkUp();
+  t.hevy.routines.splice(t.hevy.routines.indexOf(home), 1);
+  assert.match((await check()).text, /can&#39;t find your Home routine[^<]*set up again\. Hevy said: “Routine not found”/);
+  assert.deepEqual(said(404), ['Routine not found']);
+  await b.submit(await b.get('/link'), /unlink$/);
+  t.hevy.opts.freeLimit = 1;
+  assert.match((await create()).text, /reached your routine limit[^<]*Hevy said: “routine-limit-exceeded: Free accounts are limited to 4 routines\.”/);
+  assert.match(String(said(403)[0]), /^routine-limit-exceeded/);
+});
+
+test('a refused read that names the routine: shown to the lifter, kept out of the log', async () => {
+  await linkUp();
+  const text = 'No access to Home, Bench Press (Dumbbell) at 12 kg or Pause on the chest';
+  t.hevy.faults.push({ method: 'GET', fault: refuse(text, 403) });
+  assert.match((await check()).text, /Hevy said: “No access to Home, Bench Press \(Dumbbell\) at 12 kg/);
+  assert.equal(said(403).at(-1), '[removed] access to [removed]) at [removed] kg or [removed]');
+  addSet(main);
+  const review = await check();
+  t.hevy.duringWrite = () => t.hevy.faults.push({ method: 'GET', fault: refuse('Push (Home) is locked, Bench Press (Dumbbell) too', 403) });
+  assert.match((await b.submit(review, /apply$/)).text, /couldn&#39;t read it back yet\. Hevy said: “Push \(Home\) is locked/);
+  assert.equal(said(403).at(-1), '[removed]) is locked, [removed]) too');
+});
+
+test('a refused read while creating the copy is kept out of the log too', async () => {
+  await b.connect();
+  const review = await preview();
+  t.hevy.faults.push({ method: 'GET', fault: refuse('Push has Bench Press (Barbell), denied', 403) });
+  assert.match((await b.submit(review, /apply$/)).text, /Hevy said: “Push has Bench Press/);
+  assert.equal(said(403).at(-1), '[removed] has [removed]), denied');
+  const again = await preview();
+  t.hevy.duringWrite = () => t.hevy.faults.push({ method: 'GET', fault: refuse('Push (Home) has Bench Press (Dumbbell), denied', 403) });
+  assert.match((await b.submit(again, /apply$/)).text, /couldn&#39;t read it back yet\. Hevy said: “Push \(Home\)/);
+  assert.equal(said(403).at(-1), '[removed]) has [removed]), denied');
 });
 
 test('a 400 while reading back: the page says why, without claiming nothing was saved', async () => {

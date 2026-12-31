@@ -149,12 +149,13 @@ export class Service {
 
   async #readPair(ownerId: string, link: Link): Promise<{ main: Routine; home: Routine }> {
     const client = this.#clientFor(ownerId);
+    const known = [link.gymName, link.rows.flatMap((r) => [r.source, r.target])];
     const read = async (id: string, which: string) => {
       try {
-        return await client.getRoutine(id);
+        return await client.getRoutine(id, known);
       } catch (e) {
         if (e instanceof HevyError && e.kind === 'not_found') {
-          throw new Stop(`Hevy can't find your ${which} routine. If you deleted it, unlink and set up again.`);
+          throw new Stop(`Hevy can't find your ${which} routine. If you deleted it, unlink and set up again.${hevySaid(e)}`);
         }
         throw e;
       }
@@ -193,7 +194,7 @@ export class Service {
 
   async #applyCreate(op: Operation, change: CreateChange) {
     const client = this.#clientFor(op.ownerId);
-    const source = await client.getRoutine(change.sourceId);
+    const source = await client.getRoutine(change.sourceId, [change.title, change.sourceExercises]);
     if (fingerprint(source) !== change.sourceFingerprint) {
       this.#store.setOperation(op, 'stale', ['Your main routine changed after this preview.']);
       return;
@@ -221,7 +222,7 @@ export class Service {
     if (id === change.sourceId) throw new Stop('That is your main routine, not the new copy.');
     let got: Routine;
     try {
-      got = await this.#clientFor(op.ownerId).getRoutine(id);
+      got = await this.#clientFor(op.ownerId).getRoutine(id, [change.title, change.exercises]);
     } catch (e) {
       this.#store.setOperation(op, 'uncertain', [`The routine was sent, but Mort couldn't read it back yet.${hevySaid(e)}`], change);
       return;
@@ -284,7 +285,7 @@ export class Service {
     if (!expected || !nextRows) throw new Error('Nothing was sent for this operation');
     let got: Routine;
     try {
-      got = await this.#clientFor(op.ownerId).getRoutine(link.targetId);
+      got = await this.#clientFor(op.ownerId).getRoutine(link.targetId, expected);
     } catch (e) {
       this.#store.setOperation(op, 'uncertain', [`The change was sent, but Mort couldn't read it back yet.${hevySaid(e)}`], change);
       return;
@@ -369,10 +370,12 @@ export class Service {
   }
 }
 
-const hevySaid = (e: unknown) => (e instanceof HevyError && e.said ? ` Hevy said: “${e.said}”` : '');
+const hevySaid = (e: unknown) => ((e instanceof HevyError || e instanceof ReconnectNeeded) && e.said ? ` Hevy said: “${e.said}”` : '');
 
-/** Says only what Hevy's answer supports. */
-export function explain(e: unknown): string {
+/** Says only what Hevy's answer supports, then Hevy's own words if it gave any. */
+export const explain = (e: unknown): string => cause(e) + hevySaid(e);
+
+function cause(e: unknown): string {
   if (e instanceof ReconnectNeeded) return 'Hevy no longer accepts this connection. Connect again.';
   if (!(e instanceof HevyError)) return 'Something went wrong in Mort. Nothing more was sent.';
   switch (e.kind) {
@@ -381,7 +384,7 @@ export function explain(e: unknown): string {
       return 'Hevy says you\'ve reached your routine limit. Free accounts can keep 4. Delete one you don\'t need in Hevy, then try again.';
     case 'forbidden': return 'Hevy refused this. Mort may not have the permission it needs.';
     case 'not_found': return 'Hevy can\'t find that routine in your account.';
-    case 'invalid': return `Hevy didn't accept the routine. Nothing was saved.${hevySaid(e)}`;
+    case 'invalid': return 'Hevy didn\'t accept the routine. Nothing was saved.';
     case 'rate_limited': return 'Hevy is limiting requests. Wait 5 minutes, then try again.';
     case 'conflict': return 'Hevy reported a conflict. Mort needs to check what was saved.';
     case 'bad_response': return 'Hevy\'s answer wasn\'t in the format Mort expects.';

@@ -190,7 +190,7 @@ export async function startFakeHevy(port = 0) {
       hooks.duringWrite = fn;
     },
     /** Answers every token request with a refusal built from the form it received. */
-    set refuseToken(fn: (form: URLSearchParams) => { status: number; body: unknown }) {
+    set refuseToken(fn: ((form: URLSearchParams) => { status: number; body: unknown }) | null) {
       hooks.refuseToken = fn;
     },
     set onEdit(fn: () => void) {

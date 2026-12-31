@@ -10,6 +10,7 @@ import { randomBytes } from 'node:crypto';
 import { loadConfig } from '../src/config.ts';
 import { open, seal } from '../src/crypto.ts';
 import { shape } from '../src/evidence.ts';
+import { exchangeCode, refreshTokens } from '../src/hevy/oauth.ts';
 import { Store } from '../src/store.ts';
 import { Browser, startApp } from './support/browser.ts';
 import { pushDay } from './support/fake-hevy.ts';
@@ -143,6 +144,46 @@ test('revoked access asks for a new connection, and reconnecting keeps the link'
   assert.match(gone.text, /Connect Hevy again/);
   await b.connect();
   assert.match((await b.get('/')).text, /Home routine/);
+});
+
+test('a refused renewal shows Hevy\'s reason until the lifter reconnects, and logs it', async () => {
+  t.hevy.add('user-a', 'Push', pushDay());
+  await b.connect();
+  t.hevy.revoke();
+  for (const visit of ['first', 'second']) {
+    const page = await b.get('/setup');
+    assert.equal(page.status, 401);
+    assert.match(page.text, /Connect again\. Hevy said: “invalid_grant”/, visit);
+  }
+  const renewals = t.evidence().entries.filter((e) => e.result === 'renewal_failed');
+  assert.deepEqual(renewals.map((e) => [e.kind, e.status, e.said]), [['auth', 400, 'invalid_grant']]);
+  await b.connect();
+  assert.match((await b.get('/setup')).text, /Choose your main routine/);
+});
+
+test('a renewal Hevy can\'t answer now: reason shown and logged without tokens, and the connection is kept', async () => {
+  t.hevy.add('user-a', 'Push', pushDay());
+  await b.connect();
+  const before = t.hevy.issued();
+  t.hevy.expireAccess();
+  for (const [status, kind] of [[429, 'rate_limited'], [503, 'server']] as const) {
+    t.hevy.refuseToken = (f) => ({ status, body: { error: `busy ${f.get('refresh_token')} ${f.get('client_secret')} ${'y'.repeat(300)}` } });
+    const page = await b.get('/setup');
+    const shown = /Hevy said: “([^”]*)”/.exec(page.text)![1]!;
+    assert.match(shown, /^busy \[removed\] \[removed\] y+…$/);
+    assert.equal(shown.length, 200);
+    const last = t.evidence().entries.filter((e) => e.result === 'renewal_failed').at(-1)!;
+    assert.deepEqual([last.kind, last.status, last.said], [kind, status, shown]);
+  }
+  for (const secret of [...before, 'fixture-secret']) assert.ok(!t.evidence().raw.includes(secret));
+  t.hevy.refuseToken = null;
+  assert.match((await b.get('/setup')).text, /Choose your main routine/, 'no new sign-in needed');
+});
+
+test('a short code or refresh token is removed too, though it doesn\'t look like one', async () => {
+  t.hevy.refuseToken = (f) => ({ status: 400, body: { error: `bad ${f.get('code') ?? f.get('refresh_token')}` } });
+  await assert.rejects(exchangeCode(t.cfg.oauth, 'abc'), { said: 'bad [removed]' });
+  await assert.rejects(refreshTokens(t.cfg.oauth, 'xyz'), { said: 'bad [removed]' });
 });
 
 test('disconnect deletes the stored connection, link and session', async () => {

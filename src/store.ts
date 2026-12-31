@@ -94,6 +94,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS one_open_write ON operations(owner_id) WHERE s
 interface ConnectionSecret {
   tokens: TokenSet;
   username: string;
+  /** Hevy's own words when it refused to renew. Kept so every page can say why until the lifter reconnects. */
+  refusal?: string;
 }
 
 export class Store {
@@ -206,8 +208,11 @@ export class Store {
     this.#db.prepare('UPDATE connections SET sealed = ? WHERE owner_id = ?').run(sealed, ownerId);
   }
 
-  markReconnect(ownerId: string) {
-    this.#db.prepare('UPDATE connections SET needs_reconnect = 1 WHERE owner_id = ?').run(ownerId);
+  markReconnect(ownerId: string, refusal: string) {
+    const c = this.connection(ownerId);
+    if (!c) return;
+    const sealed = seal(this.#storageKey, `connection:${ownerId}`, { tokens: c.tokens, username: c.username, refusal });
+    this.#db.prepare('UPDATE connections SET sealed = ?, needs_reconnect = 1 WHERE owner_id = ?').run(sealed, ownerId);
   }
 
   /** Removes the connection and, through cascades, its sessions, link and operations. */

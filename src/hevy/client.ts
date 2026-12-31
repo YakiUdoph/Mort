@@ -12,7 +12,7 @@ export class HevyError extends Error {
   readonly status: number | null;
   /** True when a write may have reached Hevy even though we have no usable answer. */
   readonly outcomeUnknown: boolean;
-  /** Hevy's own words, for the lifter's page only. Can repeat routine contents, so never log it. */
+  /** Hevy's own words, for the lifter's page. From a routine request it can repeat contents, so don't log it. */
   readonly said: string;
   constructor(kind: HevyErrorKind, status: number | null, outcomeUnknown = false, said = '') {
     super(`Hevy request failed: ${kind}${status ? ` (HTTP ${status})` : ''}`);
@@ -127,7 +127,7 @@ export class HevyClient {
     }
     if (!res.ok) {
       const kind = kindFor(res.status, json);
-      const answer = kind === 'invalid' ? (json ?? text) : '';
+      const answer = json ?? text;
       const said = forLog(answer, [token], [body, known]);
       report({ status: res.status, error: kind, ...(said ? { said } : {}), body: json });
       throw new HevyError(kind, res.status, isWrite && (kind === 'server' || kind === 'conflict'), forPage(answer, [token]));
@@ -174,8 +174,8 @@ export class HevyClient {
     return this.#all('/v1/exercise_templates', 'exercise_templates', 100, parseTemplate);
   }
 
-  async getRoutine(id: string): Promise<Routine> {
-    const raw = await this.#send('GET', '/v1/routines/{routineId}', `/v1/routines/${encodeURIComponent(id)}`);
+  async getRoutine(id: string, known?: unknown): Promise<Routine> {
+    const raw = await this.#send('GET', '/v1/routines/{routineId}', `/v1/routines/${encodeURIComponent(id)}`, undefined, known);
     const routine = this.#read(() => parseRoutine(unwrapRoutine(raw)));
     if (routine.id !== id) throw new HevyError('bad_response', 200);
     return routine;

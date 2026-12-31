@@ -28,7 +28,7 @@ Read on 30 December 2026 from the [OpenAPI file](https://developers.hevy.com/ope
 | Weight | Kilograms only | Shows kg and lb. The lifter's unit would need a third permission |
 | Unknown fields | Not covered | Refuses to rewrite the routine and names the field |
 | Routine limit | `403` with `routine-limit-exceeded`. Free accounts hold 4 | Says so only on that exact code |
-| Refused request | `400` with a message in `error` | Shows the message, cut to 200 characters. The local log gets it without tokens or routine contents |
+| Refused request | A message or code in `error`, sometimes with `message` | Shows it for every refusal, including a failed sign-in or renewal, cut to 200 characters. The local log gets it without tokens or routine contents |
 | Deleting | No endpoint | Tells the lifter to do it in Hevy |
 
 ## Limits

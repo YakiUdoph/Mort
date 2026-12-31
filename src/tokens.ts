@@ -1,3 +1,5 @@
+import { refusal } from './evidence.ts';
+import type { Recorder } from './evidence.ts';
 import { HevyError } from './hevy/client.ts';
 import type { TokenSource } from './hevy/client.ts';
 import { refreshTokens } from './hevy/oauth.ts';
@@ -6,6 +8,12 @@ import type { Store } from './store.ts';
 
 export class ReconnectNeeded extends Error {
   override name = 'ReconnectNeeded';
+  /** Hevy's own words when it refused to renew the connection. */
+  readonly said: string;
+  constructor(said = '') {
+    super();
+    this.said = said;
+  }
 }
 
 const EARLY_MS = 60_000;
@@ -18,11 +26,13 @@ const EARLY_MS = 60_000;
 export class Tokens {
   #store: Store;
   #oauth: OAuthConfig;
+  #record: Recorder;
   #running = new Map<string, Promise<string>>();
 
-  constructor(store: Store, oauth: OAuthConfig) {
+  constructor(store: Store, oauth: OAuthConfig, record: Recorder) {
     this.#store = store;
     this.#oauth = oauth;
+    this.#record = record;
   }
 
   for(ownerId: string): TokenSource {
@@ -40,7 +50,7 @@ export class Tokens {
 
   #current(ownerId: string) {
     const c = this.#store.connection(ownerId);
-    if (!c || c.needsReconnect) throw new ReconnectNeeded();
+    if (!c || c.needsReconnect) throw new ReconnectNeeded(c?.refusal);
     return c;
   }
 
@@ -54,10 +64,11 @@ export class Tokens {
         this.#store.saveTokens(ownerId, fresh);
         return fresh.accessToken;
       } catch (e) {
+        this.#record('oauth', { result: 'renewal_failed', ...refusal(e) });
         // `invalid_client` means our own credentials are wrong, but either way this token can't be renewed.
         if (e instanceof HevyError && e.kind === 'auth') {
-          this.#store.markReconnect(ownerId);
-          throw new ReconnectNeeded();
+          this.#store.markReconnect(ownerId, e.said);
+          throw new ReconnectNeeded(e.said);
         }
         throw e;
       }

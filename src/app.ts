@@ -3,7 +3,7 @@ import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import type { Config } from './config.ts';
 import type { Choices } from './core/compare.ts';
 import { safeEqual } from './crypto.ts';
-import { recordExchange, recorder } from './evidence.ts';
+import { recordExchange, recorder, refusal } from './evidence.ts';
 import { HevyClient, HevyError } from './hevy/client.ts';
 import { authorizeUrl, exchangeCode } from './hevy/oauth.ts';
 import { forPage } from './hevy/said.ts';
@@ -56,8 +56,8 @@ export function createApp(cfg: Config, log: (line: string) => void = console.log
   const secure = base.protocol === 'https:';
   const cookieName = secure ? '__Host-mort' : 'mort';
   const store = new Store(cfg.dbPath, cfg.storageKey, cfg.sessionSecret);
-  const tokens = new Tokens(store, cfg.oauth);
   const record = recorder(cfg.evidenceDir, cfg.fixture);
+  const tokens = new Tokens(store, cfg.oauth, record);
   const onExchange = recordExchange(record);
   const service = new Service(
     store,
@@ -134,9 +134,8 @@ export function createApp(cfg: Config, log: (line: string) => void = console.log
       try {
         grant = await exchangeCode(cfg.oauth, code);
       } catch (e) {
-        const { kind, status, said } = e instanceof HevyError ? e : { kind: 'error', status: null, said: '' };
-        record('oauth', { result: 'exchange_failed', kind, status, ...(said ? { said } : {}) });
-        send('Connect', pages.connect(withCode('Hevy didn\'t accept the sign-in. Start again. If it keeps happening, the app may be full or its credentials may be wrong.', said)), 502);
+        record('oauth', { result: 'exchange_failed', ...refusal(e) });
+        send('Connect', pages.connect(withCode('Hevy didn\'t accept the sign-in. Start again. If it keeps happening, the app may be full or its credentials may be wrong.', e instanceof HevyError ? e.said : '')), 502);
         return;
       }
       const owner = store.saveConnection(grant.userId, grant.username, grant);
@@ -167,7 +166,7 @@ export function createApp(cfg: Config, log: (line: string) => void = console.log
         return;
       }
     }
-    if (connection.needsReconnect) throw new ReconnectNeeded();
+    if (connection.needsReconnect) throw new ReconnectNeeded(connection.refusal);
 
     const link = store.link(ownerId);
     const at = `${method} ${path}`;

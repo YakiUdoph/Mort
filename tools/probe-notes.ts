@@ -27,7 +27,7 @@ try {
   const link = owner && store.link(owner);
   if (!owner || !link) throw new Error('Connect one account and create the linked copy first.');
   const record = recorder(cfg.evidenceDir, false);
-  const client = new HevyClient(new Tokens(store, cfg.oauth).for(owner), { baseUrl: cfg.apiBaseUrl, onExchange: recordExchange(record) });
+  const client = new HevyClient(new Tokens(store, cfg.oauth, record).for(owner), { baseUrl: cfg.apiBaseUrl, onExchange: recordExchange(record) });
   const before = await client.getRoutine(link.targetId);
   if (before.title !== title) throw new Error('That name is not the linked copy. Nothing was sent.');
   if (before.fidelity.length) throw new Error(`Refusing to write: ${before.fidelity.join('; ')}`);
