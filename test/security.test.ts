@@ -1,0 +1,201 @@
+// FIXTURE TESTS. OAuth, sessions, isolation and storage against a SIMULATED Hevy.
+import assert from 'node:assert/strict';
+import { afterEach, beforeEach, test } from 'node:test';
+import { readFileSync } from 'node:fs';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { request } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { randomBytes } from 'node:crypto';
+import { loadConfig } from '../src/config.ts';
+import { open, seal } from '../src/crypto.ts';
+import { shape } from '../src/evidence.ts';
+import { Store } from '../src/store.ts';
+import { Browser, startApp } from './support/browser.ts';
+import { pushDay } from './support/fake-hevy.ts';
+
+let t: Awaited<ReturnType<typeof startApp>>;
+let b: Browser;
+beforeEach(async () => {
+  t = await startApp();
+  b = new Browser(t.cfg.baseUrl);
+});
+afterEach(() => t.close());
+
+test('declined consent is explained and stores nothing', async () => {
+  const { page } = await b.connect('deny');
+  assert.match(page.text, /You declined in Hevy/);
+  assert.match((await b.get('/setup')).text, /Connect Hevy/);
+});
+
+test('Connect works when Hevy redirects between its own hosts', async () => {
+  const start = await b.request('/auth/hevy/start');
+  const first = await fetch(start.headers.get('location')!, { redirect: 'manual' });
+  assert.equal(first.status, 308);
+  assert.notEqual(new URL(first.headers.get('location')!).host, new URL(start.headers.get('location')!).host);
+  await b.connect();
+  assert.match((await b.get('/')).text, /Choose your main routine/);
+});
+
+test('signing in is always a link, because form-action would block a form that ends up on another host', async () => {
+  const signIn = /<a class="button" href="\/auth\/hevy\/start">/;
+  const res = await b.request('/');
+  assert.match(res.headers.get('content-security-policy')!, /form-action 'self'/);
+  const connect = await res.text();
+  t.hevy.add('user-a', 'Push', pushDay());
+  await b.connect();
+  t.hevy.revoke();
+  const reconnect = (await b.get('/setup')).text;
+  for (const page of [connect, reconnect]) {
+    assert.match(page, signIn);
+    assert.doesNotMatch(page, /<form/);
+  }
+});
+
+test('OAuth state works once and only in the browser that started it', async () => {
+  const { href } = await b.connect();
+  assert.equal((await b.get(href)).status, 400, 'replayed callback');
+  const start = await b.request('/auth/hevy/start');
+  const state = new URL(start.headers.get('location')!).searchParams.get('state')!;
+  const other = new Browser(t.cfg.baseUrl);
+  await other.request('/auth/hevy/start');
+  assert.equal((await other.get(`/auth/hevy/callback?code=x&state=${state}`)).status, 400, 'state from another browser');
+});
+
+test('the session changes at sign-in and the cookie is protected', async () => {
+  const start = await b.request('/auth/hevy/start');
+  const before = b.cookie;
+  assert.match(start.headers.get('set-cookie')!, /HttpOnly; SameSite=Lax/);
+  await b.connect();
+  assert.notEqual(b.cookie, before);
+});
+
+test('forms need this session\'s token, and other origins are refused', async () => {
+  await b.connect();
+  const post = (headers: Record<string, string>, csrf = 'wrong') =>
+    b.request('/disconnect', { method: 'POST', body: new URLSearchParams({ csrf }), headers });
+  assert.equal((await post({ origin: t.cfg.baseUrl })).status, 403);
+  assert.equal((await post({ origin: 'https://evil.example' })).status, 403);
+  assert.equal((await new Browser(t.cfg.baseUrl).post('/disconnect', { csrf: '' })).status, 401);
+  assert.match((await b.get('/setup')).text, /Choose your main routine/, 'still connected');
+});
+
+test('one lifter cannot see or use another lifter\'s routine, preview or link', async () => {
+  const mine = t.hevy.add('user-a', 'Push', pushDay());
+  await b.connect();
+  const review = await b.submit(await b.get(`/setup/${mine.id}?gym=Home&row=0&q=dumbbell`), /^\/setup\//, { template: 'DB-BENCH', weight: '12' });
+  t.hevy.opts.user = 'user-b';
+  const other = new Browser(t.cfg.baseUrl);
+  await other.connect();
+  assert.equal((await other.get(review.url)).status, 404);
+  assert.match((await other.get(`/setup/${mine.id}`)).text, /can&#39;t find that routine/);
+  const csrf = /name="csrf" value="([^"]+)"/;
+  t.hevy.add('user-b', 'Legs', pushDay());
+  const theirs = csrf.exec((await other.get(`/setup/${t.hevy.routines.at(-1)!.id}?q=dumbbell`)).text)![1]!;
+  await other.post(`${review.url}/apply`, { csrf: theirs });
+  assert.equal(t.hevy.writes().length, 0);
+});
+
+test('an expired token is renewed once even when several requests need it', async () => {
+  const r = t.hevy.add('user-a', 'Push', pushDay());
+  await b.connect();
+  t.hevy.expireAccess();
+  const pages = await Promise.all([b.get('/setup'), b.get(`/setup/${r.id}?q=dumbbell`), b.get('/setup')]);
+  assert.ok(pages.every((p) => p.status === 200), pages.map((p) => p.status).join());
+});
+
+test('revoked access asks for a new connection, and reconnecting keeps the link', async () => {
+  const r = t.hevy.add('user-a', 'Push', pushDay());
+  await b.connect();
+  const review = await b.submit(await b.get(`/setup/${r.id}?gym=Home&row=0&q=dumbbell`), /^\/setup\//, { template: 'DB-BENCH', weight: '12' });
+  await b.submit(review, /apply$/);
+  t.hevy.revoke();
+  const gone = await b.submit(await b.get('/link'), /check$/);
+  assert.equal(gone.status, 401);
+  assert.match(gone.text, /Connect Hevy again/);
+  await b.connect();
+  assert.match((await b.get('/')).text, /Home routine/);
+});
+
+test('disconnect deletes the stored connection, link and session', async () => {
+  const r = t.hevy.add('user-a', 'Push', pushDay());
+  await b.connect();
+  const review = await b.submit(await b.get(`/setup/${r.id}?gym=Home&row=0&q=dumbbell`), /^\/setup\//, { template: 'DB-BENCH', weight: '12' });
+  await b.submit(review, /apply$/);
+  const old = b.cookie;
+  await b.submit(await b.get('/link'), /^\/disconnect$/);
+  b.cookie = old;
+  assert.match((await b.get('/link')).text, /Connect Hevy/);
+  await b.connect();
+  assert.match((await b.get('/')).text, /Choose your main routine/, 'link is gone after reconnecting');
+});
+
+test('routine names are escaped', async () => {
+  t.hevy.add('user-a', '<img src=x onerror=alert(1)>', pushDay());
+  await b.connect();
+  assert.doesNotMatch((await b.get('/setup')).text, /<img/);
+});
+
+test('wrong host, unknown pages and oversized forms fail cleanly', async () => {
+  await b.connect();
+  const status = await new Promise((done) =>
+    request({ host: 'localhost', port: t.cfg.port, path: '/', headers: { host: 'evil.example' } }, (r) => { r.resume(); done(r.statusCode); }).end());
+  assert.equal(status, 421);
+  assert.equal((await b.get('/nope')).status, 404);
+  const big = await b.request('/link/check', { method: 'POST', body: new URLSearchParams({ x: 'a'.repeat(20_000) }), headers: { origin: t.cfg.baseUrl } });
+  assert.equal(big.status, 413);
+});
+
+test('nothing readable is stored on disk, and data survives a restart', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'mort-'));
+  const file = join(dir, 'm.sqlite');
+  const [k, secret] = [randomBytes(32), randomBytes(32)];
+  const store = new Store(file, k, secret);
+  const owner = store.saveConnection('hevy-user-1', 'someone', { accessToken: 'ACCESS-TOKEN', refreshToken: 'REFRESH-TOKEN', expiresAt: 1 });
+  const sid = store.createSession(owner);
+  store.close();
+  const raw = readFileSync(file).toString('latin1');
+  for (const secretText of ['ACCESS-TOKEN', 'REFRESH-TOKEN', 'someone', 'hevy-user-1', sid]) assert.ok(!raw.includes(secretText), secretText);
+  const again = new Store(file, k, secret);
+  assert.equal(again.connection(owner)?.tokens.refreshToken, 'REFRESH-TOKEN');
+  assert.equal(again.session(sid)?.ownerId, owner);
+  again.close();
+  await rm(dir, { recursive: true });
+});
+
+test('the database lets one caller claim a preview, and holds one unresolved write per lifter', () => {
+  const store = new Store(':memory:', randomBytes(32), randomBytes(32));
+  const owner = store.saveConnection('u', 'n', { accessToken: 'a', refreshToken: 'r', expiresAt: 1 });
+  const change = { kind: 'update' as const, linkId: 'l', sourceFingerprint: '', targetFingerprint: '', choices: {} };
+  const first = store.preview(owner, change);
+  assert.equal(store.claim(owner, first), true);
+  assert.equal(store.claim(owner, first), false, 'same preview twice');
+  assert.equal(store.claim(owner, store.preview(owner, change)), false, 'another preview while one is unresolved');
+  store.close();
+});
+
+test('sealed values cannot be moved between rows or altered', () => {
+  const key = randomBytes(32);
+  const sealed = seal(key, 'link:a', { x: 1 });
+  assert.deepEqual(open(key, 'link:a', sealed), { x: 1 });
+  assert.throws(() => open(key, 'link:b', sealed));
+  assert.throws(() => open(randomBytes(32), 'link:a', sealed));
+});
+
+test('evidence keeps field names and types, never values', () => {
+  const s = JSON.stringify(shape({ routine: { title: 'Secret plan', sets: [{ kg: 80 }, { kg: 90 }, { kg: null }] } }));
+  assert.equal(s, '{"routine":{"title":"string","sets":{"list":3,"of":[{"kg":"number"},{"kg":"null"}]}}}');
+});
+
+test('configuration refuses a mismatched callback, plain http in public, and short keys', () => {
+  const key = randomBytes(32).toString('base64');
+  const env = {
+    HEVY_CLIENT_ID: 'a', HEVY_CLIENT_SECRET: 'b', HEVY_REDIRECT_URI: 'http://localhost:4310/auth/hevy/callback',
+    MORT_BASE_URL: 'http://localhost:4310', MORT_SESSION_SECRET: key, MORT_STORAGE_KEY: key,
+  };
+  assert.equal(loadConfig(env).fixture, false);
+  assert.throws(() => loadConfig({ ...env, HEVY_REDIRECT_URI: 'http://localhost:9999/auth/hevy/callback' }));
+  assert.throws(() => loadConfig({ ...env, MORT_BASE_URL: 'http://mort.example', HEVY_REDIRECT_URI: 'http://mort.example/auth/hevy/callback' }));
+  assert.throws(() => loadConfig({ ...env, MORT_STORAGE_KEY: 'c2hvcnQ=' }));
+  assert.throws(() => loadConfig({ ...env, HEVY_CLIENT_SECRET: '' }), /HEVY_CLIENT_SECRET/);
+});

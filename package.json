@@ -1,0 +1,22 @@
+{
+  "name": "mort",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Keep a second-gym Hevy routine current when the main routine changes.",
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "setup:env": "node tools/setup-env.ts",
+    "dev": "node --env-file=.env src/server.ts",
+    "dev:fixture": "node tools/dev-fixture.ts",
+    "test": "node --test \"test/*.test.ts\"",
+    "typecheck": "tsc --noEmit",
+    "check:contract": "node tools/check-contract.ts",
+    "check:private": "node tools/check-private.ts",
+    "probe:notes": "node --env-file=.env tools/probe-notes.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^26.0.0",
+    "typescript": "^7.0.0"
+  }
+}

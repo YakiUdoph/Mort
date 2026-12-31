@@ -1,0 +1,13 @@
+# Private owner materials and local-only configuration
+/private/
+.env
+.env.*
+!.env.example
+*.sqlite*
+*.db*
+node_modules/
+.next/
+
+# Local data
+/data/
+*.tsbuildinfo
