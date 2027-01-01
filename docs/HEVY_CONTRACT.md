@@ -22,7 +22,7 @@ On 31 December 2026 and 1 January 2027, 73 successful answers were compared with
 | Staying connected | Access tokens last 1 hour | Reads still worked hours later without a new sign-in | Renews when needed |
 | Access removed in Hevy's settings | No details | `401`, then `invalid_grant` when renewing | Asks the lifter to connect again and keeps the link |
 
-Not seen yet: a set without a weight, an exercise in a superset, a routine outside a folder, an exercise without a rest time, any value in `distance_meters`, `duration_seconds` or `custom_metric`, a declined sign-in, and the routine limit.
+Not seen yet: a warm-up, drop or failure set, a set without a weight, an exercise in a superset, a routine outside a folder, an exercise without a rest time, any value in `distance_meters`, `duration_seconds` or `custom_metric`, a declined sign-in, and the routine limit.
 
 ### Notes on the routine
 

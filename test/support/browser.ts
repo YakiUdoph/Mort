@@ -34,7 +34,13 @@ interface Running { evidence(): Promise<string>; stop(): Promise<void> }
 async function onNode(cfg: Config): Promise<Running> {
   const evidenceDir = mkdtempSync(join(tmpdir(), 'mort-evidence-'));
   const app = createNodeApp({ ...cfg, evidenceDir }, () => {});
-  await new Promise<void>((r) => app.server.listen(cfg.port, 'localhost', r));
+  try {
+    await new Promise<void>((ok, no) => app.server.once('error', no).listen(cfg.port, 'localhost', ok));
+  } catch (e) {
+    app.store.close();
+    rmSync(evidenceDir, { recursive: true });
+    throw e;
+  }
   return {
     evidence: async () => readdirSync(evidenceDir).map((f) => readFileSync(join(evidenceDir, f), 'utf8')).join(''),
     async stop() {
@@ -81,13 +87,25 @@ export async function onWrangler(dev: Wrangler, cfg: Config, object: string = ra
   };
 }
 
-export async function startApp(dbPath = ':memory:') {
+export async function startApp(dbPath = ':memory:', pickPort = freePort) {
   const hevy = await startFakeHevy();
   // Every test signs in through a redirecting host, because the real Hevy has one.
   const oldHost = await startOldHost(hevy.url);
-  const cfg = { ...fixtureConfig(wrangler?.dev.port ?? await freePort(), hevy.url, oldHost.url), dbPath };
-  if (wrangler) Object.assign(cfg, { sessionSecret: wrangler.secrets.sessionSecret, storageKey: wrangler.secrets.storageKey, hosted: true });
-  const app = wrangler ? await onWrangler(wrangler.dev, cfg) : await onNode(cfg);
+  const start = async (tries = 5): Promise<{ cfg: Config; app: Running }> => {
+    const cfg = { ...fixtureConfig(wrangler?.dev.port ?? await pickPort(), hevy.url, oldHost.url), dbPath };
+    if (wrangler) {
+      Object.assign(cfg, { sessionSecret: wrangler.secrets.sessionSecret, storageKey: wrangler.secrets.storageKey, hosted: true });
+      return { cfg, app: await onWrangler(wrangler.dev, cfg) };
+    }
+    try {
+      return { cfg, app: await onNode(cfg) };
+    } catch (e) {
+      // Test files run side by side, so another one can take the free port first. Then try the next.
+      if ((e as NodeJS.ErrnoException).code !== 'EADDRINUSE' || tries === 1) throw e;
+      return start(tries - 1);
+    }
+  };
+  const { cfg, app } = await start();
   return {
     hevy, cfg,
     /** What Mort logged: the file on Node, the console on Cloudflare. Raw and as entries. */

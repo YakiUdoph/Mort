@@ -89,6 +89,8 @@ test('the privacy text fits where Mort runs', async () => {
   const everywhere = [
     'Read, create and edit routines and routine folders. Mort only creates one copy and edits that copy.',
     'Read exercises and pinned notes, so you can pick a replacement.',
+    'Mort uses your Hevy data because you ask it to when you connect. You can stop that at any time by disconnecting.',
+    'Mort is for people aged 16 and over. Questions about your data: <a href="mailto:justremotegigs@gmail.com">justremotegigs@gmail.com</a>',
     'Hevy also shares your username and profile picture. Mort keeps your username, the connection and the two linked routines, encrypted.',
   ];
   const hosted = [
@@ -103,7 +105,7 @@ test('the privacy text fits where Mort runs', async () => {
     if (!t.cfg.hosted) assert.doesNotMatch(text, /Cloudflare/);
   }
   await b.connect();
-  assert.ok((await b.get('/about')).text.includes(everywhere[2]!), 'and after');
+  assert.ok((await b.get('/about')).text.includes(everywhere.at(-1)!), 'and after');
 });
 
 test('every page may only use this site\'s own style, script, pictures and font, with nothing written inside it', async () => {
@@ -119,7 +121,7 @@ test('every page may only use this site\'s own style, script, pictures and font,
     const text = await res.text();
     assert.doesNotMatch(text, /<style|<[^>]+ (style|on\w+)=|javascript:/i);
     assert.deepEqual([...text.matchAll(/<script[^>]*>[^<]*<\/script>/g)].map(String), ['<script src="/mort.js" defer></script>']);
-    for (const [, url] of text.matchAll(/ (?:src|srcset|href|action)="([^"]*)"/g)) assert.match(url!, /^(\/(?!\/)|#|\?|https:\/\/github\.com\/YakiUdoph\/Mort$)/);
+    for (const [, url] of text.matchAll(/ (?:src|srcset|href|action)="([^"]*)"/g)) assert.match(url!, /^(\/(?!\/)|#|\?|https:\/\/github\.com\/YakiUdoph\/Mort$|mailto:justremotegigs@gmail\.com$)/);
   }
   const css = await (await b.request('/mort.css')).text();
   for (const [, url] of css.matchAll(/url\(([^)]*)\)/g)) assert.equal((await b.request(`/${url}`)).status, 200, url);

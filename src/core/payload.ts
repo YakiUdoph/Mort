@@ -3,7 +3,7 @@ import type {
   UpdateSetBody,
 } from '../hevy/types.ts';
 import type { Plan } from './compare.ts';
-import { LOADED_TYPES, REP_TYPES, isStraight } from './content.ts';
+import { LOADED_TYPES, REP_TYPES, hasOtherTarget, sameRx, specials, warmups, working } from './content.ts';
 
 const setBody = (s: RoutineSet) => ({
   type: s.type,
@@ -64,21 +64,28 @@ export function draftTarget(source: Routine, sourceTypes: Map<string, string>, s
     if (source.exercises.some((x, j) => j !== i && x.templateId === template.id)) {
       problems.push(`${template.title} is already in this routine, so Mort couldn’t tell the two apart later.`);
     }
-    if (!REP_TYPES.includes(sourceTypes.get(e.templateId) ?? '') || !REP_TYPES.includes(template.type)) {
+    if (swaps.find((s) => s.template.id === template.id) !== swap) {
+      problems.push(`${template.title} is picked for two exercises. Pick a different one for each.`);
+    }
+    if (!REP_TYPES.includes(sourceTypes.get(e.templateId) ?? '') || !REP_TYPES.includes(template.type) || hasOtherTarget(e)) {
       problems.push(`${e.title}: only exercises counted in reps can be swapped for now.`);
     }
-    if (!isStraight(e)) problems.push(`${e.title}: only identical working sets can be swapped for now.`);
+    if (specials(e).length > 0) problems.push(`${e.title}: an exercise with drop sets or failure sets can’t be swapped yet.`);
+    else if (working(e).length === 0) problems.push(`${e.title}: there is no working set to copy.`);
     if (swap.weightKg !== null && !LOADED_TYPES.includes(template.type)) {
       problems.push(`${template.title} doesn’t take a weight in Hevy. Leave it empty.`);
     }
-    if (e.notes.length > 0) dropped.push(`Your note on ${e.title} stays in the main routine only.`);
+    const warm = warmups(e).length;
+    const left = [e.notes.length > 0 && 'note', warm > 0 && (warm === 1 ? 'warm-up set' : `${warm} warm-up sets`)].filter((x) => x !== false);
+    if (left.length > 0) dropped.push(`Your ${left.join(' and ')} on ${e.title} ${left.length > 1 || warm > 1 ? 'stay' : 'stays'} in the main routine only.`);
     return {
       templateId: template.id,
       title: template.title,
       supersetId: e.supersetId,
       restSeconds: e.restSeconds,
       notes: [],
-      sets: e.sets.map((s) => ({ ...s, weightKg: swap.weightKg })),
+      // Reps set by set, and the lifter's own weight for all of them.
+      sets: working(e).map((s) => ({ ...s, weightKg: swap.weightKg })),
     };
   });
   for (const s of swaps) if (!source.exercises[s.index]) problems.push('That exercise is no longer in the main routine.');
@@ -95,10 +102,15 @@ export function plannedTarget(home: Routine, plan: Plan): RoutineExercise[] {
   return home.exercises.map((e, i) => {
     const row = plan.rows.find((r) => r.targetIndex === i);
     if (row?.outcome.kind !== 'propose') return e;
-    const { to } = row.outcome;
-    const basis = e.sets[0];
-    if (!isStraight(e) || !basis || to < 1) throw new Error('Refusing to resize sets that are not identical');
-    return { ...e, sets: Array.from({ length: to }, (_, k) => e.sets[k] ?? { ...basis }) };
+    const { sets } = row.outcome;
+    // The last guard before a write: everything up to the end is as it was, and only working sets came or went.
+    const kept = Math.min(e.sets.length, sets.length);
+    const [before, after] = [e.sets.slice(0, kept), sets.slice(0, kept)];
+    const moved = [...e.sets.slice(kept), ...sets.slice(kept)];
+    if (working({ ...e, sets }).length === 0 || before.some((s, k) => !sameRx(s, after[k]!) || s.weightKg !== after[k]!.weightKg) || moved.some((s) => s.type !== 'normal')) {
+      throw new Error('Refusing to change anything but working sets at the end');
+    }
+    return { ...e, sets };
   });
 }
 

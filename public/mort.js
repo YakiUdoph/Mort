@@ -103,6 +103,10 @@
     say?.forEach((el, i) => { el.textContent = before[i]; });
   });
 
+  /* The details after a save stay folded on a phone, so the exercises come first */
+  const fold = $('.fold');
+  if (fold && innerWidth > 860) fold.open = true;
+
   /* Bring what matters into view */
   const behavior = calm.matches ? 'auto' : 'smooth';
   const row = $('.rows .now');

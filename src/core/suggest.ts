@@ -1,5 +1,5 @@
 import type { ExerciseTemplate, RoutineExercise } from '../hevy/types.ts';
-import { REP_TYPES, isStraight } from './content.ts';
+import { REP_TYPES, hasOtherTarget, specials, working } from './content.ts';
 
 const words = (title: string) => (title.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).map((w) => (w.length > 3 ? w.replace(/s$/, '') : w));
 
@@ -18,11 +18,11 @@ function closestFirst(list: ExerciseTemplate[], score: (t: ExerciseTemplate) => 
     .map(({ t }) => t);
 }
 
-/** Same main muscle, other equipment, counted in reps, and not in the routine yet. */
-export function suggest(all: ExerciseTemplate[], routine: RoutineExercise[], row: number): ExerciseTemplate[] {
+/** Same main muscle, other equipment, counted in reps, and not in the routine yet. `taken` are the replacements picked for other exercises. */
+export function suggest(all: ExerciseTemplate[], routine: RoutineExercise[], row: number, taken: string[] = []): ExerciseTemplate[] {
   const from = all.find((t) => t.id === routine[row]?.templateId);
   if (!from?.muscle) return [];
-  const used = new Set(routine.map((e) => e.templateId));
+  const used = new Set([...routine.map((e) => e.templateId), ...taken]);
   const name = movement(from.title);
   const fits = all.filter((t) =>
     t.muscle === from.muscle && t.equipment !== null && t.equipment !== from.equipment && REP_TYPES.includes(t.type) && !used.has(t.id));
@@ -37,7 +37,8 @@ export function search(all: ExerciseTemplate[], q: string): ExerciseTemplate[] {
 }
 
 /** Why Mort would refuse to swap this exercise. `draftTarget` has the final word. */
-export function cannotSwap(e: RoutineExercise, type: string | undefined): 'not_reps' | 'uneven' | null {
-  if (!REP_TYPES.includes(type ?? '')) return 'not_reps';
-  return isStraight(e) ? null : 'uneven';
+export function cannotSwap(e: RoutineExercise, type: string | undefined): 'not_reps' | 'special' | 'no_sets' | null {
+  if (!REP_TYPES.includes(type ?? '') || hasOtherTarget(e)) return 'not_reps';
+  if (specials(e).length > 0) return 'special';
+  return working(e).length === 0 ? 'no_sets' : null;
 }

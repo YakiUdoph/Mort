@@ -60,8 +60,10 @@ test('search: every word has to match, closest first, and only exercises counted
 
 test('an exercise that can\'t be swapped is named as such', () => {
   assert.equal(cannotSwap(ex('a'), 'weight_reps'), null);
-  assert.equal(cannotSwap(ex('a', [set(10, 20, 'warmup'), set(8), set(8)]), 'weight_reps'), 'uneven');
-  assert.equal(cannotSwap(ex('a', [set(8, 40), set(8, 42.5)]), 'weight_reps'), 'uneven');
+  assert.equal(cannotSwap(ex('a', [set(10, 20, 'warmup'), set(8), set(6, 42.5)]), 'weight_reps'), null, 'warm-ups and uneven sets are fine');
+  for (const type of ['dropset', 'failure']) assert.equal(cannotSwap(ex('a', [set(8), set(8, 20, type)]), 'weight_reps'), 'special');
+  assert.equal(cannotSwap(ex('a', [set(10, 20, 'warmup')]), 'weight_reps'), 'no_sets');
+  assert.equal(cannotSwap(ex('a', [{ ...set(8), durationSeconds: 30 }]), 'weight_reps'), 'not_reps');
   assert.equal(cannotSwap(ex('a'), 'duration'), 'not_reps');
   assert.equal(cannotSwap(ex('a'), undefined), 'not_reps');
 });

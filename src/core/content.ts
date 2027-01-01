@@ -34,21 +34,48 @@ export function fingerprint(r: Routine): string {
   return createHash('sha256').update(JSON.stringify(content)).digest('hex');
 }
 
-/** Ordinary straight sets: every set is `normal` and identical, load included, with rep targets only. */
-export function isStraight(e: RoutineExercise): boolean {
-  const first = e.sets[0];
-  return (
-    first !== undefined &&
-    e.sets.every(
-      (s) =>
-        s.type === 'normal' && s.distanceMeters === null && s.durationSeconds === null && s.customMetric === null &&
-        sameRx(s, first) && s.weightKg === first.weightKg,
-    )
-  );
-}
+/** Changes when the exercises or their order do. Answers given by position can't outlive that. */
+export const exercisesKey = (exercises: RoutineExercise[]) =>
+  createHash('sha256').update(JSON.stringify(exercises.map((e) => e.templateId))).digest('hex').slice(0, 12);
 
-const sameWeight = (a: number | null, b: number | null) =>
+/** The sets Mort counts. Warm-ups never count, and drop sets and failure sets are left to the lifter. */
+export const working = (e: RoutineExercise) => e.sets.filter((s) => s.type === 'normal');
+export const warmups = (e: RoutineExercise) => e.sets.filter((s) => s.type === 'warmup');
+export const specials = (e: RoutineExercise) => e.sets.filter((s) => s.type === 'dropset' || s.type === 'failure');
+
+/** True when a working set has a target besides reps, such as seconds or meters. */
+export const hasOtherTarget = (e: RoutineExercise) =>
+  working(e).some((s) => s.distanceMeters !== null || s.durationSeconds !== null || s.customMetric !== null);
+
+export const sameWeight = (a: number | null, b: number | null) =>
   a === null || b === null ? a === b : Math.abs(a - b) <= WEIGHT_TOLERANCE_KG;
+
+/** The weight every one of these sets has. Undefined when they differ or there are none. */
+export const oneWeight = (sets: RoutineSet[]): number | null | undefined =>
+  (sets.every((s) => sameWeight(s.weightKg, sets[0]!.weightKg)) ? sets[0]?.weightKg : undefined);
+
+const allAlike = (sets: RoutineSet[]) => sets.every((s) => sameRx(s, sets[0]!));
+
+/**
+ * The home exercise with as many working sets as main has now. Sets are only added or removed at the
+ * end, and warm-ups stay where they are. Answers with a reason when that would take a guess.
+ */
+export function resize(home: RoutineExercise, main: RoutineSet[]): RoutineSet[] | string {
+  const own = working(home);
+  const extra = own.length - main.length;
+  if (extra > 0) {
+    if (home.sets.slice(-extra).some((s) => s.type !== 'normal')) return 'A warm-up set comes after your last working set here, so Mort can’t tell which set to remove.';
+    return home.sets.slice(0, -extra);
+  }
+  if (own.length === 0) return 'You have no working set here, so Mort can’t tell which weight a new one should have.';
+  const weightKg = oneWeight(own);
+  if (weightKg === undefined) return 'Your working sets here don’t all have the same weight, so Mort can’t tell which weight a new set should have.';
+  // The reps follow main set by set. A lifter who does other reps here keeps those, if every set is the same.
+  const follows = own.every((s, i) => sameRx(s, main[i]!));
+  if (!follows && !(allAlike(own) && allAlike(main))) return 'Your reps here are different from main, so Mort can’t tell how many a new set should have.';
+  const added = main.slice(own.length).map((s) => ({ ...(follows ? s : own[0]!), weightKg }));
+  return [...home.sets, ...added];
+}
 
 export interface ExpectedRoutine {
   title: string;

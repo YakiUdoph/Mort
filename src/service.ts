@@ -1,6 +1,6 @@
 import { advance, compare, settledRows } from './core/compare.ts';
 import type { Choices, LinkRow, Plan } from './core/compare.ts';
-import { diffRoutine, fingerprint } from './core/content.ts';
+import { diffRoutine, exercisesKey, fingerprint } from './core/content.ts';
 import { createBody, draftTarget, plannedTarget, unwritable, updateBody } from './core/payload.ts';
 import type { Recorder } from './evidence.ts';
 import { HevyError } from './hevy/client.ts';
@@ -44,6 +44,8 @@ export interface Check {
   /** Present when there is something to approve. */
   operationId: string | null;
 }
+
+export const MOVED = 'The exercises in your main routine changed in Hevy, so Mort cleared your swaps. Pick them again.';
 
 const TEMPLATE_CACHE_MS = 10 * 60_000;
 
@@ -90,7 +92,8 @@ export class Service {
     if (this.#store.openOperation(ownerId)) throw new Stop('Your last change is still being checked. Finish that first.');
   }
 
-  async previewCreate(ownerId: string, sourceId: string, gymName: string, swaps: SwapInput[]): Promise<string> {
+  /** `seen` is the `exercisesKey` the lifter was looking at, so a swap never lands on another exercise. */
+  async previewCreate(ownerId: string, sourceId: string, gymName: string, swaps: SwapInput[], seen = ''): Promise<string> {
     if (this.#store.link(ownerId)) throw new Stop('You already have a linked routine. Unlink it first to start again.');
     this.#assertFree(ownerId);
     const gym = gymName.trim();
@@ -101,6 +104,7 @@ export class Service {
       if (s.weightKg !== null && !(s.weightKg >= 0 && s.weightKg <= 1000)) throw new Stop('Enter a weight between 0 and 1000 kg.');
     }
     const [source, templates] = await Promise.all([this.routine(ownerId, sourceId), this.templates(ownerId)]);
+    if (seen && seen !== exercisesKey(source.exercises)) throw new Stop(MOVED);
     const types = new Map(templates.map((t) => [t.id, t.type]));
     const resolved = swaps.map((s) => {
       const template = templates.find((t) => t.id === s.templateId);

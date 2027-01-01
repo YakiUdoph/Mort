@@ -1,5 +1,5 @@
-import type { Routine, RoutineExercise } from '../hevy/types.ts';
-import { REP_TYPES, isStraight, sameExercise, sameRx, sameRxList } from './content.ts';
+import type { Routine, RoutineExercise, RoutineSet } from '../hevy/types.ts';
+import { REP_TYPES, hasOtherTarget, oneWeight, resize, sameExercise, sameRxList, sameWeight, specials, warmups, working } from './content.ts';
 
 /** One exercise pairing the lifter confirmed, with both sides as last confirmed. */
 export interface LinkRow {
@@ -16,12 +16,14 @@ export type Choices = Record<string, Choice>;
 
 export type Outcome =
   | { kind: 'unchanged' }
-  | { kind: 'propose'; from: number; to: number }
+  /** `from` and `to` count working sets. `sets` is everything the home exercise would have. */
+  | { kind: 'propose'; from: number; to: number; sets: RoutineSet[] }
   /** Both sides already agree. Nothing to write, only the baseline moves. */
   | { kind: 'converged' }
   /** Changed at home only. It stays as the lifter left it. */
   | { kind: 'kept_local'; main: number; home: number }
-  | { kind: 'conflict'; priorMain: number; priorHome: number; main: number; home: number; canUseMain: boolean }
+  /** `noMain` says why the main count can’t be used. Null when it can. */
+  | { kind: 'conflict'; priorMain: number; priorHome: number; main: number; home: number; noMain: string | null }
   /** Mort will not make this change. The lifter can make it in Hevy, or keep home as it is. */
   | { kind: 'manual'; reason: string }
   /** The lifter chose to leave home as it is. */
@@ -32,7 +34,6 @@ export interface RowPlan {
   sourceTitle: string;
   targetTitle: string;
   swapped: boolean;
-  weightKg: number | null;
   sourceIndex: number;
   targetIndex: number;
   outcome: Outcome;
@@ -80,40 +81,46 @@ function match(side: 'main' | 'home', rows: { rowId: string; was: RoutineExercis
   return { matched, added, problems, reordered: order.some((v, i) => i > 0 && v < order[i - 1]!) };
 }
 
+const withoutWarmups = (e: RoutineExercise) => e.sets.filter((s) => s.type !== 'warmup');
+
 function compareRow(row: LinkRow, main: RoutineExercise, home: RoutineExercise, choice?: Choice): Outcome {
-  const { source: mainWas, target: homeWas } = row;
-  const [m0, m1, h0, h1] = [mainWas.sets.length, main.sets.length, homeWas.sets.length, home.sets.length];
+  const [was, now] = [working(row.source), working(main)];
+  const [m0, m1, h0, h1] = [was.length, now.length, working(row.target).length, working(home).length];
   const manual = (reason: string): Outcome => (choice === 'home' ? { kind: 'keep_home' } : { kind: 'manual', reason });
 
-  if (sameRxList(mainWas.sets, main.sets)) {
+  if (sameRxList(withoutWarmups(row.source), withoutWarmups(main))) {
     return h0 === h1 ? { kind: 'unchanged' } : { kind: 'kept_local', main: m1, home: h1 };
   }
   // The lifter already made the same change by hand.
-  if (sameRxList(main.sets, home.sets)) return { kind: 'converged' };
-  if (m0 === m1) return manual('The reps or set types changed in your main routine. Mort only copies set counts.');
+  if (sameRxList(withoutWarmups(main), withoutWarmups(home))) return { kind: 'converged' };
 
-  if (!REP_TYPES.includes(row.sourceType) || !REP_TYPES.includes(row.targetType)) {
+  const sides = [row.source, main, home];
+  if (!REP_TYPES.includes(row.sourceType) || !REP_TYPES.includes(row.targetType) || sides.some(hasOtherTarget)) {
     return manual('This exercise is not counted in reps, so Mort leaves it to you.');
   }
-  if (!isStraight(mainWas) || !isStraight(main)) {
-    return manual('The sets in your main routine are not all the same, so Mort can’t copy the count safely.');
+  if (sides.some((e) => specials(e).length > 0)) {
+    return manual('This exercise changed in main, and it has a drop set or a failure set. Mort leaves those to you.');
   }
-  if (!sameRx(mainWas.sets[0]!, main.sets[0]!)) {
+  if (m0 === m1) return manual('The reps changed in your main routine. Mort only copies set counts.');
+  if (m1 === 0) return manual('Your main routine has no working sets left for this exercise.');
+  // Only a change at the end is clear. Anything else means the reps of an earlier set changed too.
+  const both = Math.min(m0, m1);
+  if (!sameRxList(was.slice(0, both), now.slice(0, both))) {
     return manual('Both the reps and the set count changed in your main routine. Mort only copies set counts.');
   }
   // Same count on both sides, however it got there.
   if (m1 === h1) return { kind: 'converged' };
 
-  const homeStraight = isStraight(home);
-  if (h0 !== h1) {
-    if (choice === 'home') return { kind: 'keep_home' };
-    if (choice === 'main' && homeStraight) return { kind: 'propose', from: h1, to: m1 };
-    return { kind: 'conflict', priorMain: m0, priorHome: h0, main: m1, home: h1, canUseMain: homeStraight };
+  // Which set goes only matters when the weights here differ. Then main's own sets have to be untouched.
+  if (m1 < h1 && oneWeight(working(home)) === undefined && was.slice(0, both).some((s, i) => !sameWeight(s.weightKg, now[i]!.weightKg))) {
+    return manual('The weights changed in your main routine too, so Mort can’t tell which set to remove here.');
   }
-  if (!homeStraight) {
-    return manual('Your home sets are not all the same, so Mort can’t tell which one to repeat.');
-  }
-  return choice === 'home' ? { kind: 'keep_home' } : { kind: 'propose', from: h1, to: m1 };
+
+  const sets = resize(home, now);
+  const propose = (): Outcome => (typeof sets === 'string' ? manual(sets) : { kind: 'propose', from: h1, to: m1, sets });
+  if (choice === 'home') return { kind: 'keep_home' };
+  if (h0 === h1 || (choice === 'main' && typeof sets !== 'string')) return propose();
+  return { kind: 'conflict', priorMain: m0, priorHome: h0, main: m1, home: h1, noMain: typeof sets === 'string' ? sets : null };
 }
 
 export function compare(rows: LinkRow[], main: Routine, home: Routine, choices: Choices = {}): Plan {
@@ -126,6 +133,7 @@ export function compare(rows: LinkRow[], main: Routine, home: Routine, choices: 
     const [mi, hi] = [m.matched.get(row.rowId), h.matched.get(row.rowId)];
     if (mi === undefined || hi === undefined) continue;
     const [me, he] = [main.exercises[mi]!, home.exercises[hi]!];
+    if (!sameRxList(warmups(me), warmups(row.source))) notices.push(`${me.title}: warm-up sets changed in main. Not copied.`);
     if (me.restSeconds !== row.source.restSeconds) notices.push(`${me.title}: rest time changed in main. Not copied.`);
     if (JSON.stringify(me.notes) !== JSON.stringify(row.source.notes)) {
       notices.push(`${me.title}: notes changed in main. Not copied.`);
@@ -136,7 +144,6 @@ export function compare(rows: LinkRow[], main: Routine, home: Routine, choices: 
       sourceTitle: me.title,
       targetTitle: he.title,
       swapped: row.swapped,
-      weightKg: he.sets[0]?.weightKg ?? null,
       sourceIndex: mi,
       targetIndex: hi,
       outcome: compareRow(row, me, he, choices[row.rowId]),

@@ -9,6 +9,7 @@ import { HevyClient, HevyError } from './hevy/client.ts';
 import { authorizeUrl, exchangeCode } from './hevy/oauth.ts';
 import { forPage } from './hevy/said.ts';
 import { Service, Stop, explain } from './service.ts';
+import type { SwapInput } from './service.ts';
 import { SESSION_MS } from './store.ts';
 import type { OpStatus, Operation, Store } from './store.ts';
 import { ReconnectNeeded, Tokens } from './tokens.ts';
@@ -18,9 +19,9 @@ import type { Chrome } from './web/layout.ts';
 import { picture } from './web/pictures.ts';
 import { checked, linked, result, reviewCreate } from './web/routine.ts';
 import type { Found } from './web/routine.ts';
-import { chooseRoutine, readSetup, setup, setupUrl } from './web/setup.ts';
+import { KEEP, chooseRoutine, readSetup, setup, setupUrl } from './web/setup.ts';
 import type { SetupForm } from './web/setup.ts';
-import { toKg } from './web/units.ts';
+import { toKg, typedWeight } from './web/units.ts';
 import { about, connect, welcome } from './web/welcome.ts';
 
 const BODY_LIMIT = 16 * 1024;
@@ -52,10 +53,9 @@ async function readForm(req: IncomingMessage): Promise<URLSearchParams> {
 }
 
 function parseWeight(raw: string, unit: string): number | null {
-  const text = raw.trim().replace(',', '.');
-  if (text === '') return null;
-  if (!/^\d{1,4}(\.\d{1,3})?$/.test(text)) throw new Stop('Enter the weight as a number, like 12 or 12.5.');
-  return toKg(Number(text), unit === 'lb' ? 'lb' : 'kg');
+  const weight = typedWeight(raw);
+  if (Number.isNaN(weight)) throw new Stop('Enter the weight as a number, like 12 or 12.5.');
+  return weight === null ? null : toKg(weight, unit === 'lb' ? 'lb' : 'kg');
 }
 
 export interface App {
@@ -254,14 +254,26 @@ export function createApp(cfg: Config, { store, record, log, files }: Host): App
         const press = form.get('do');
         // The page is one form, so nothing typed is lost when an exercise is chosen or searched for.
         const back = (to: Partial<SetupForm>, place: string) => go(`${setupUrl(id, { ...f, ...to })}#${place}`);
-        if (form.has('go')) return back({ row: Number(form.get('go')), q: '', pick: '', weight: '' }, 'row');
+        const here = f.swaps.get(f.row ?? 0);
+        // Moving on with the button says this exercise stays the same. Jumping to another one doesn't.
+        if (form.has('next') && here?.pick === '') here.pick = KEEP;
+        if (form.has('go') || form.has('next')) return back({ row: Number(form.get('next') ?? form.get('go')), q: '' }, 'row');
         if (press === 'suggest') return back({ q: '' }, 'find');
         // Enter in the search box searches. Enter anywhere else goes on to the review.
         if (press === 'find' || (press === 'enter' && f.q !== form.get('was'))) return back({}, 'find');
         try {
-          if (f.row === null) throw new Stop('Pick an exercise to swap.');
-          const swap = { index: f.row, templateId: f.pick, weightKg: parseWeight(f.weight, f.unit) };
-          return go(`/op/${await service.previewCreate(ownerId, id, form.get('gym') ?? '', [swap])}`);
+          const swaps: SwapInput[] = [];
+          for (const [index, s] of [...f.swaps].sort(([a], [b]) => a - b)) {
+            if (!s.pick || s.pick === KEEP) continue;
+            try {
+              swaps.push({ index, templateId: s.pick, weightKg: parseWeight(s.weight, s.unit) });
+            } catch (e) {
+              // The problem has to be on the page that shows it.
+              f.row = index;
+              throw e;
+            }
+          }
+          return go(`/op/${await service.previewCreate(ownerId, id, form.get('gym') ?? '', swaps, f.seen)}`);
         } catch (e) {
           if (!(e instanceof Stop)) throw e;
           problem = e.lines;

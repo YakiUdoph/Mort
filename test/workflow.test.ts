@@ -38,7 +38,7 @@ const rowOf = (...names: [main: string, home: string]) => {
   return new RegExp(`<li[^>]*>(?:(?!</li>)[\\s\\S])*${main}(?:(?!</li>)[\\s\\S])*${home}`);
 };
 const check = async () => b.submit(await b.get('/link'), /^\/link\/check$/);
-const REFRESH = /Refresh Hevy before you edit this routine there\.<\/b> A page that was already open can overwrite this change\./;
+const REFRESH = /Refresh Hevy before you edit this routine there\.<\/strong> A page that was already open can overwrite this change\./;
 const addSet = (r: FakeRoutine, n = 1) => t.hevy.edit(r, (x) => {
   for (let i = 0; i < n; i++) x.exercises[0]!.sets.push({ ...x.exercises[0]!.sets[0]! });
 });
@@ -597,7 +597,10 @@ test('deleted home routine asks for a new link', async () => {
 test('swaps that could not be tracked or copied safely are refused', async () => {
   await b.connect();
   assert.match((await preview({ template: 'OHP' })).text, /already in this routine/);
-  assert.match((await preview({ row: '1' })).text, /only identical working sets/);
+  main.exercises[1]!.sets.push(set(30, 12, { type: 'dropset' }));
+  assert.match((await preview({ row: '1' })).text, /Overhead Press \(Barbell\): an exercise with drop sets or failure sets can’t be swapped yet/);
+  main.exercises[1]!.sets = [set(20, 10, { type: 'warmup' })];
+  assert.match((await preview({ row: '1' })).text, /there is no working set to copy/);
   assert.match((await preview({ template: 'PUSHUP' })).text, /doesn’t take a weight/);
   assert.match((await preview({ template: 'nope' })).text, /isn’t in your Hevy exercise list/);
   assert.match((await preview({ weight: 'heavy' })).text, /Enter the weight as a number/);

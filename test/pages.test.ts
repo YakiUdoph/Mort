@@ -22,9 +22,9 @@ const three = (kg: number | null, reps = 8) => [set(kg, reps), set(kg, reps), se
 const open = (query = '') => b.get(`/setup/${main.id}${query}`);
 const press = (page: Page, typed: Record<string, string>) => b.submit(page, /^\/setup\//, typed);
 const plain = (text: string) => text.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
-/** The replacements on offer, and the one that is picked. */
-const offered = (page: Page) => [...page.text.matchAll(/name="template" value="([^"]+)"/g)].map((m) => m[1]!);
-const picked = (page: Page) => /name="template" value="([^"]+)" checked/.exec(page.text)?.[1];
+/** The replacements on offer, without the card that keeps the exercise, and the one that is picked. */
+const offered = (page: Page) => [...page.text.matchAll(/name="template" value="([^"]+)"/g)].map((m) => m[1]!).filter((v) => v !== 'keep');
+const picked = (page: Page) => /name="template" value="([^"]*)" checked/.exec(page.text)?.[1];
 const pressed = (page: Page) => /name="go" value="(\d+)" formnovalidate aria-pressed="true"/.exec(page.text)?.[1];
 const typed = (page: Page, name: string) => new RegExp(`name="${name}"[^>]* value="([^"]*)"`).exec(page.text)?.[1];
 const dock = (page: Page) => plain(/<div class="dock"[\s\S]*?<\/div><\/div>/.exec(page.text)?.[0] ?? '');
@@ -37,19 +37,20 @@ const sets = (r: FakeRoutine, row: number, by: number) => t.hevy.edit(r, (x) => 
   else for (let i = 0; i < by; i++) list.push({ ...list[0]! });
 });
 
-test('setup opens with up to six replacements for the first exercise, and the closest one picked', async () => {
+test('setup opens with up to six replacements for the first exercise, the closest one first, and nothing swapped yet', async () => {
   const page = await open();
   assert.match(page.text, /Same muscles, different kit/);
   assert.equal(pressed(page), '0');
   const list = offered(page);
   assert.equal(list.length, 6);
   assert.equal(list[0], 'DB-BENCH');
-  assert.equal(picked(page), 'DB-BENCH');
+  assert.equal(picked(page), '');
+  assert.match(page.text, /Keep Bench Press \(Barbell\)/);
   for (const no of ['BB-BENCH', 'INCLINE-BB', 'CHEST-HOLD', 'OHP']) assert.ok(!list.includes(no), no);
   assert.equal(typed(page, 'weight'), '', 'Mort never guesses a weight');
 });
 
-test('choosing another exercise suggests for that one, clears the pick and the weight, and keeps the gym\'s name', async () => {
+test('choosing another exercise suggests for that one, starts it without a weight, and keeps the gym\'s name', async () => {
   const page = await press(await open(), { go: '1', gym: 'Garage', weight: '14' });
   assert.equal(pressed(page), '1');
   assert.deepEqual(offered(page), ['GOBLET-DB', 'SQUAT', 'LAST']);
@@ -78,13 +79,13 @@ test('search shows twelve at most and says how many there are; no match says wha
   const none = await press(many, { do: 'find', q: 'zzz' });
   assert.deepEqual(offered(none), []);
   assert.match(none.text, /No exercise counted in reps matches “zzz”/);
-  assert.doesNotMatch(none.text, /value="review"/, 'nothing to review without a replacement');
+  assert.match((await press(none, { do: 'review' })).text, /Pick at least one exercise to swap\./);
 });
 
 test('Enter searches after typing in the search box, and goes on to the review anywhere else', async () => {
   const found = await press(await open(), { do: 'enter', q: 'floor' });
   assert.deepEqual(offered(found), ['FLOOR']);
-  const review = await press(found, { do: 'enter', weight: '16' });
+  const review = await press(found, { do: 'enter', template: 'FLOOR', weight: '16' });
   assert.match(review.text, /Create Full Body \(Home\)\?/);
   assert.equal(t.hevy.writes().length, 0);
 });
@@ -107,15 +108,15 @@ test('Go back from the review returns to the same answers', async () => {
 
 test('exercises Mort can\'t swap say why, and setup starts at the first one it can', async () => {
   main = t.hevy.add('user-a', 'Mixed', [
-    exercise('OHP', [set(20, 10, { type: 'warmup' }), ...three(40)]),
+    exercise('OHP', [...three(40), set(20, 12, { type: 'dropset' })]),
     exercise('PLANK', [set(null, null, { duration_seconds: 60 })]),
     exercise('BB-BENCH', three(40)),
   ]);
   assert.equal(pressed(await open()), '2');
-  const uneven = await open('?row=0');
-  assert.match(uneven.text, /Its working sets aren’t all the same/);
+  const drop = await open('?row=0');
+  assert.match(drop.text, /It has a drop set or a failure set, and Mort leaves those to you\. It stays the same in your copy\./);
   assert.match((await open('?row=1')).text, /It isn’t counted in reps/);
-  for (const page of [uneven, await open('?row=1')]) assert.doesNotMatch(page.text, /value="review"|name="template"/);
+  for (const page of [drop, await open('?row=1')]) assert.doesNotMatch(page.text, /name="template"|name="weight"/);
   assert.equal(pressed(await open('?row=99')), '2', 'an exercise that isn\'t there');
 });
 
@@ -239,7 +240,11 @@ test('several exercises need an answer: each is asked, one answer doesn\'t undo 
 
 test('every warning from the earlier design is still there', async () => {
   const created = await link();
-  assert.match(plain(created.text), /Mort can’t see a note on the whole routine, so it didn’t check that\. Refresh Hevy before you edit this routine there\. A page that was already open can overwrite this change\./);
+  assert.match(plain(created.text), /Mort can’t see a note on the whole routine, so it didn’t check that\./);
+  const folded = /<details class="memo fold">[\s\S]*?<\/details>/.exec(created.text)![0];
+  assert.match(folded, /these match what you approved/);
+  assert.doesNotMatch(folded, /Refresh Hevy/);
+  assert.match(dock(created), /Refresh Hevy before you edit this routine there\. A page that was already open can overwrite this change\./, 'always on screen, never folded away');
   t.hevy.edit(main, (r) => { r.exercises.push(exercise('CRUNCH', three(5, 12))); r.exercises[1]!.rest_seconds = 45; });
   const also = await check();
   assert.match(also.text, /Also different in main/);

@@ -279,3 +279,13 @@ export const fullBody = (): FakeExercise[] => [
   exercise('BB-BENCH', three(40, 8)), exercise('GOBLET', three(16, 10)), exercise('RING-ROW', three(null, 10)),
   exercise('CURL', three(10, 12)), exercise('ABWHEEL', three(null, 10)),
 ];
+const range = (kg: number | null, start: number, end: number) => set(kg, null, { rep_range: { start, end } });
+/** A realistic day: warm-ups, a heavier last set, rep ranges and two supersets. */
+export const realDay = (): FakeExercise[] => [
+  exercise('BB-BENCH', [set(40, 10, { type: 'warmup' }), set(60, 5, { type: 'warmup' }), set(80, 8), set(80, 8), set(82.5, 6)], { notes: ['Pause on the chest'], rest_seconds: 150 }),
+  exercise('OHP', [set(20, 10, { type: 'warmup' }), range(40, 6, 10), range(40, 6, 10), range(40, 6, 10)], { superset_id: 0 }),
+  exercise('DB-ROW', [set(15, 12, { type: 'warmup' }), set(30, 10), set(30, 10), set(32.5, 8)], { superset_id: 0 }),
+  exercise('SQUAT', [set(60, 8, { type: 'warmup' }), set(100, 5), set(100, 5), set(105, 3)], { rest_seconds: 180 }),
+  exercise('CURL', [range(12.5, 8, 12), range(12.5, 8, 12), range(12.5, 8, 12)], { superset_id: 1, rest_seconds: 60 }),
+  exercise('ABWHEEL', three(null, 10), { superset_id: 1, rest_seconds: 60 }),
+];

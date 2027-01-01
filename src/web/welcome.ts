@@ -48,19 +48,27 @@ ${step(0, plates(3), '3 sets', go(1, 'Add a set'))}${step(1, plates(4, { fresh: 
 
 <section class="stops"><div class="wrap"><h2>If something looks off, Mort stops.</h2><div class="notes">
 <article class="pane"><h3>Nothing was saved</h3><p>One of the routines changed after this preview. Look at the current version first.</p></article>
-<article class="pane"><h3>Needs you: Bench Press</h3><p>The sets in your main routine aren’t all the same, so Mort won’t guess.</p></article>
+<article class="pane"><h3>Needs you: Bench Press</h3><p>Your reps here are different from main, so Mort can’t tell how many a new set should have.</p></article>
 <article class="pane"><h3>Connect Hevy again</h3><p>Mort no longer has access. Your linked routine is kept.</p></article></div>
 ${c.linked ? html`<a class="btn" href="/link">Open my routine</a>` : html`<a class="btn" href="/setup">Link my second gym</a>`}</div></section>`;
 
 const asks = html`<ul><li>Read, create and edit routines and routine folders. Mort only creates one copy and edits that copy.</li>
 <li>Read exercises and pinned notes, so you can pick a replacement.</li></ul>`;
 
-/** The one place this text lives. The About page and the connect page both show all of it. */
-const privacy = (hosted: boolean) => html`<p>Hevy also shares your username and profile picture. Mort keeps your username, the connection and the two linked routines, encrypted.${hosted
+/** The one address that is meant to be public. `check:private` allows no other. */
+const CONTACT = 'justremotegigs@gmail.com';
+
+/**
+ * The one place this text lives. The About page and the connect page both show all of it.
+ * OWNER REVIEW PENDING: the contact line, the age and the reason for using the data were drafted on 1 January 2027.
+ */
+const privacy = (hosted: boolean) => html`<p>Mort uses your Hevy data because you ask it to when you connect. You can stop that at any time by disconnecting.</p>
+<p>Hevy also shares your username and profile picture. Mort keeps your username, the connection and the two linked routines, encrypted.${hosted
   ? html` Mort runs on Cloudflare, which stores this for Mort. Nothing goes to anyone else.</p>
 <p>Disconnecting deletes all of it from Mort at once. Cloudflare can still restore deleted data for up to 30 days. It stays encrypted.</p>
 <p>Mort also keeps a technical log on Cloudflare for 7 days: what it asked Hevy, whether that worked, and things like the number of sets. It removes your sign-in details and your routines' names, weights and notes.`
-  : ' Nothing goes to anyone else. Disconnecting deletes all of it.'}</p>`;
+  : ' Nothing goes to anyone else. Disconnecting deletes all of it.'}</p>
+<p>Mort is for people aged 16 and over. Questions about your data: <a href="mailto:${CONTACT}">${CONTACT}</a></p>`;
 
 export const connect = (c: Chrome, problem: string | null): Html => html`
 <section class="studio dark"><div class="studio-bg" aria-hidden="true"></div><div class="wrap">
@@ -75,5 +83,5 @@ export const about = (c: Chrome): Html => html`
 <p class="lead">Your main gym has the rack. Home has the dumbbells. Keeping both routines in step by hand is easy to forget, so Mort does the remembering and leaves the decisions to you.</p>
 <div class="about-grid"><div><h2>What Hevy will ask you to allow</h2>${asks}</div>
 <div id="privacy"><h2>What Mort keeps</h2>${privacy(c.hosted)}</div>
-<div><h2>What Mort can’t do yet</h2><ul><li>It swaps one exercise per routine and links one pair of routines.</li><li>It copies set counts only. Changed reps and weights are left to you.</li><li>It can’t see a note written on the whole routine.</li></ul></div></div>
+<div><h2>What Mort can’t do yet</h2><ul><li>It links one pair of routines.</li><li>It copies working set counts only, and adds or removes them at the end. Changed reps, weights and rest times are left to you.</li><li>It never changes warm-ups after the copy is made, and a swapped exercise starts without them.</li><li>It leaves drop sets and failure sets to you.</li><li>It uses one weight for all sets of a swapped exercise.</li><li>It can’t see a note written on the whole routine.</li></ul></div></div>
 </div></section>`;
