@@ -4,7 +4,7 @@ Mort keeps your second-gym routine in [Hevy](https://www.hevyapp.com) up to date
 
 You pick a main routine, swap the exercises you do differently at the other gym, and enter the weight you use there for each. Mort suggests up to six replacements for the same main muscle with other equipment, and you can search for anything else. Exercises you don't swap stay the same. Mort creates one linked copy. When you later go from 3 to 4 sets in the main routine, Mort shows you the matching change for the copy. It saves only after you approve, then reads the routine back from Hevy to check it. Your swaps and your weights stay.
 
-**Status:** early. Connecting, creating the copy, updating it and reading it back have worked with one real Hevy account, the developer's own. Several swaps, uneven sets, warm-ups and supersets have only been tested against a simulated Hevy. No other lifter has tried Mort yet. There is a test link for a few lifters, kept out of search engines, and no public release.
+**Status:** early. Connecting, creating the copy, updating it and reading it back have worked with one real Hevy account, the developer's own. So have two swaps in one routine, uneven sets and a main routine with a warm-up. Supersets and drop sets have only been tested against a simulated Hevy. No other lifter has tried Mort yet. There is a test link for a few lifters, kept out of search engines, and no public release.
 
 Mort is an independent companion for Hevy, not run or endorsed by Hevy.
 

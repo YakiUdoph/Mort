@@ -23,7 +23,15 @@ On 31 December 2026 and 1 January 2027, 73 successful answers were compared with
 | A fifth routine on a free account | `403` with `routine-limit-exceeded`. Free accounts hold 4 | Refused with `routine-limit-exceeded`, 1 January 2027, seen by the owner. Mort said "Nothing was saved" | Says so, and mentions the limit on the setup page from 4 routines on |
 | Access removed in Hevy's settings | No details | `401`, then `invalid_grant` when renewing | Asks the lifter to connect again and keeps the link |
 
-Not seen yet: a warm-up, drop or failure set, a set without a weight, an exercise in a superset, a routine outside a folder, an exercise without a rest time, any value in `distance_meters`, `duration_seconds` or `custom_metric`, and a declined sign-in.
+On 1 January 2027 the owner also saw the following on the hosted version, in Mort and on Hevy's website. These answers were not compared field by field.
+
+| Topic | Documented | Seen | What Mort does |
+|---|---|---|---|
+| A warm-up set in the main routine | `type` is `warmup` | Read without a problem. The copy was created and later updated. **Not recorded:** whether the copy held the warm-up, so sending one isn't confirmed | Doesn't count it. Copies it only with an exercise that isn't swapped |
+| Sets with different weights and reps in one exercise | Each set has its own | Saved and shown set by set as sent | Copies them as they are when the exercise isn't swapped |
+| Two exercises that each get a set in one update | The update replaces the routine's contents | Accepted. Sets, reps, rest times and notes were right | Sends one update for all approved changes |
+
+Not seen yet: a drop or failure set, a set without a weight, an exercise in a superset, a routine outside a folder, an exercise without a rest time, any value in `distance_meters`, `duration_seconds` or `custom_metric`, and a declined sign-in.
 
 ### Notes on the routine
 
