@@ -112,7 +112,7 @@ ${change.exercises.map((e, i) => html`<div class="card">${change.swapped.include
 ${change.dropped.length > 0 && html`<div class="card note"><strong>Not copied</strong>${list(change.dropped)}</div>`}
 <p>${post(c, `/op/${op.id}/apply`, `Create ${change.gymName} routine`)} <a href="/setup/${encodeURIComponent(change.sourceId)}">Go back</a></p>`;
 
-function rowLine(r: RowPlan, o: Outcome): Html {
+function rowLine(r: RowPlan, o: Outcome, main: number, home: number): Html {
   const name = r.swapped ? `${r.targetTitle} (for ${r.sourceTitle})` : r.targetTitle;
   switch (o.kind) {
     case 'propose':
@@ -122,7 +122,7 @@ function rowLine(r: RowPlan, o: Outcome): Html {
     case 'keep_home':
       return html`<div class="card"><strong>${name}</strong><br>Stays as it is.</div>`;
     case 'kept_local':
-      return html`<div class="card"><strong>${name}</strong><br>You changed this one here only, so it stays at <span class="n">${o.home}</span> sets.</div>`;
+      return html`<div class="card"><strong>${name}</strong><br>You changed this one here only, so it stays at <span class="n">${home}</span> sets. Main has <span class="n">${main}</span>.</div>`;
     case 'manual':
       return html`<div class="card note"><strong>Needs you: ${name}</strong><br>${o.reason} You can change it in Hevy.
 <label class="pick"><input type="checkbox" name="choice:${r.rowId}" value="home">Keep it as it is</label></div>`;
@@ -132,7 +132,8 @@ function rowLine(r: RowPlan, o: Outcome): Html {
 ${o.canUseMain && html`<label class="pick"><input type="radio" name="choice:${r.rowId}" value="main">Use ${o.main} sets</label>`}
 <label class="pick"><input type="radio" name="choice:${r.rowId}" value="home">Keep ${o.home} sets</label></fieldset>`;
     case 'unchanged':
-      return html``;
+      // Only shown when the counts differ, and that only happens after the lifter chose to keep home.
+      return html`<div class="card"><strong>${name}</strong><br>You chose to keep this one at <span class="n">${home}</span> sets. Main has <span class="n">${main}</span>.</div>`;
   }
 }
 
@@ -144,17 +145,23 @@ ${l.rows.map((r) => html`<div class="card"><strong>${r.swapped ? `${r.source.tit
 <p class="soft">${post(c, '/link/unlink', 'Unlink', true)} ${post(c, '/disconnect', 'Disconnect and delete my data', true)}</p>`;
 
 export function checked(c: Chrome, k: Check): Html {
-  const shown = k.plan.rows.filter((r) => r.outcome.kind !== 'unchanged');
+  const mainSets = (r: RowPlan) => k.main.exercises[r.sourceIndex]!.sets.length;
+  const homeSets = (r: RowPlan) => k.home.exercises[r.targetIndex]!.sets.length;
+  const countsDiffer = (r: RowPlan) => mainSets(r) !== homeSets(r);
+  const shown = k.plan.rows.filter((r) => r.outcome.kind !== 'unchanged' || countsDiffer(r));
   const needsChoice = shown.some((r) => r.outcome.kind === 'conflict' || r.outcome.kind === 'manual');
   const writes = shown.some((r) => r.outcome.kind === 'propose');
   const blocked = [...k.plan.blockers, ...k.refusals];
   const quiet = !needsChoice && !k.operationId && blocked.length === 0;
+  const title = !quiet ? `Changes for ${k.home.title}`
+    : shown.some(countsDiffer) ? 'Nothing to save, but the set counts differ'
+    : `Your ${k.link.gymName} routine is up to date`;
   return html`
-<h1>${quiet ? `Your ${k.link.gymName} routine is up to date` : `Changes for ${k.home.title}`}</h1>
+<h1>${title}</h1>
 <p class="soft">Mort just read both routines from Hevy.</p>
 ${blocked.length > 0 && html`<div class="card note" role="alert"><strong>Mort stopped here and changed nothing.</strong>${list(blocked)}<p>Fix this in Hevy and check again, or unlink and set up again.</p></div>`}
 <form method="post" action="/link/check">${token(c)}
-${shown.map((r) => rowLine(r, r.outcome))}
+${shown.map((r) => rowLine(r, r.outcome, mainSets(r), homeSets(r)))}
 ${shown.map((r) => r.outcome.kind !== 'conflict' && r.outcome.kind !== 'manual' && k.choices[r.rowId]
     && html`<input type="hidden" name="choice:${r.rowId}" value="${k.choices[r.rowId]}">`)}
 ${needsChoice && html`<p><button class="plain">Use these choices</button></p>`}</form>
@@ -171,7 +178,9 @@ export const result = (c: Chrome, op: Operation, link: Link | null, candidates: 
   switch (op.status) {
     case 'verified':
       return html`<h1 role="status">${wrote ? `Saved and checked: ${name}` : 'Confirmed'}</h1>
-<p>${wrote ? 'Mort read it back from Hevy and everything matches. In Hevy, open the Workout tab to find it.' : 'Nothing was changed in Hevy.'}</p><p><a class="button" href="/link">Done</a></p>`;
+<p>${wrote ? 'Mort read it back from Hevy and everything matches. In Hevy, open the Workout tab to find it.' : 'Nothing was changed in Hevy.'}</p>
+${wrote && html`<p>Refresh Hevy before you edit this routine there. A page that was already open can overwrite this change.</p>`}
+<p><a class="button" href="/link">Done</a></p>`;
     case 'stale':
       return html`<h1 role="status">Nothing was saved</h1>${why}<p>Review the current version before you apply anything.</p>
 <p>${link ? post(c, '/link/check', 'Check for changes') : html`<a class="button" href="/setup">Start again</a>`}</p>`;
@@ -193,5 +202,10 @@ ${op.change.kind === 'create' && candidates.length === 0 && op.status === 'uncer
   }
 };
 
-export const failure = (title: string, lines: string[], back = '/'): Html => html`
-<h1 role="alert">${title}</h1>${list(lines)}<p><a class="button" href="${back}">Go back</a></p>`;
+export const failure = (title: string, lines: string[]): Html => html`
+<h1 role="alert">${title}</h1>${list(lines)}<p><a class="button" href="/">Go back</a></p>`;
+
+export const reconnect = (title: string, gym: string | null, said: string): Html => html`
+<h1 role="alert">${title}</h1><p>Mort no longer has access to your Hevy account.${said && ` Hevy said: “${said}”`}</p>
+${gym && html`<p>Your linked ${gym} routine is kept. Connect again to carry on where you left off.</p>`}
+<p><a class="button" href="/auth/hevy/start">Connect Hevy</a></p>`;

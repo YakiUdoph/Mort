@@ -2,11 +2,11 @@
 
 Read on 30 December 2026 from the [OpenAPI file](https://developers.hevy.com/openapi.json), [authentication guide](https://developers.hevy.com/authentication), [rate limits](https://developers.hevy.com/rate-limits) and [terms](https://developers.hevy.com/terms). `npm run check:contract` reports any later change to the fields Mort uses.
 
-Reading has been checked with a real account. Creating and updating haven't, so those rows are still only what Hevy documents or others report.
+Reading, creating and updating have been checked with one real account. Anything not listed under "Checked with a real account" is still only what Hevy documents or others report.
 
 ## Checked with a real account
 
-On 31 December 2026 and 1 January 2027, 13 answers from the routine list, single routines and the exercise list were compared with the OpenAPI file by field name and type. There was one difference.
+On 31 December 2026 and 1 January 2027, 73 successful answers were compared with the OpenAPI file by field name and type: routine lists, single routines, the exercise list, 1 create and 7 updates. There was one difference, `rep_range`.
 
 | Topic | Documented | Seen | What Mort does |
 |---|---|---|---|
@@ -14,10 +14,19 @@ On 31 December 2026 and 1 January 2027, 13 answers from the routine list, single
 | `rep_range` on a set with a range | `start` and `end` | Both there, as numbers | Keeps them |
 | `reps` on a set with a range | Number or `null` | There, as `null` | Keeps it empty |
 | Other empty set fields | `null` | There, as `null` | Nothing special |
-| Notes on the routine | Not in the read schema | Not returned | See below |
+| An exercise without notes | `notes` can be `null` | `notes` is `null` and `pinned_notes` is an empty list | Reads it as no notes |
+| Creating with `"rep_range": null` | Allowed | Accepted, `201` | Sends it |
+| Updating without the empty set fields | No set field is required | Accepted, `200`, 7 of 7 | Leaves them out |
+| Answer to a create or update | `{"routine": {...}}` | The same | Also accepts a bare or empty answer, and always reads back |
+| Notes on the routine | Accepted on writes, not in the read schema | Accepted on an update, **never returned** | See below |
 | Staying connected | Access tokens last 1 hour | Reads still worked hours later without a new sign-in | Renews when needed |
+| Access removed in Hevy's settings | No details | `401`, then `invalid_grant` when renewing | Asks the lifter to connect again and keeps the link |
 
-Not seen yet: a set without a weight, an exercise without notes or in a superset, a routine outside a folder, an exercise without a rest time, and any value in `distance_meters`, `duration_seconds` or `custom_metric`.
+Not seen yet: a set without a weight, an exercise in a superset, a routine outside a folder, an exercise without a rest time, any value in `distance_meters`, `duration_seconds` or `custom_metric`, a declined sign-in, and the routine limit.
+
+### Notes on the routine
+
+Mort sent one routine note, then an update without the `notes` field. Hevy accepted both and returned no `notes` field either time, and its website didn't show the note. So it isn't known whether leaving `notes` out keeps the note or clears it, and Mort doesn't claim either.
 
 ## Connecting
 
@@ -38,10 +47,10 @@ Not seen yet: a set without a weight, an exercise without notes or in a superset
 | Topic | Documented | What Mort does |
 |---|---|---|
 | Update | `PUT` with the routine's contents. No conditional header | Reads both routines again just before writing, then reads back |
-| Empty set fields | `null` is allowed. Others report that `PUT` refuses `"rep_range": null` | Leaves every empty set field out of `PUT`. `POST` still sends `null` |
+| Empty set fields | `null` is allowed. Others report that `PUT` refuses `"rep_range": null` | Leaves every empty set field out of `PUT`. `POST` sends `null` |
 | Exercise identity | Only a position and an exercise template | Matches by template when it's unique. Repeated exercises must be untouched, otherwise it stops |
 | Notes on an exercise | `pinned_notes` replaces all notes. Note IDs change on every update | Sends every note back, compares text and ignores IDs |
-| Notes on the routine | Accepted on writes, **missing from the read schema** | Never invents it. Live check needed |
+| Notes on the routine | Accepted on writes, **missing from the read schema** | Leaves `notes` out. Can't see or check such a note |
 | Folder | Listed for `PUT`. Another client reports it's rejected | Leaves it out and checks the folder on readback |
 | Weight | Kilograms only | Shows kg and lb. The lifter's unit would need a third permission |
 | Unknown fields | Not covered | Refuses to rewrite the routine and names the field |
@@ -55,8 +64,7 @@ Not seen yet: a set without a weight, an exercise without notes or in a superset
 
 ## Reported by others, not confirmed
 
-- `PUT` answers `400` with `Expected object, received null` when `rep_range` is `null`. `POST` accepts it ([app-ghisa #94](https://github.com/alessiopalomba/app-ghisa/pull/94), [hevy-mcp #301](https://github.com/chrisdoc/hevy-mcp/pull/301), [run #480](https://github.com/jhonnold/run/pull/480)). The simulated Hevy is stricter and refuses any null set field on `PUT`.
-- Rep ranges written through the API were saved but showed as blank reps in the Hevy app in February 2026 ([hevy-mcp #261](https://github.com/chrisdoc/hevy-mcp/issues/261)). Mort's readback can't see that, so it needs a look in the app.
-- Write responses are wrapped as `{"routine": {...}}` ([hevy-mcp #1229](https://github.com/chrisdoc/hevy-mcp/pull/1229)). Mort accepts wrapped, bare or empty answers and always reads back.
+- `PUT` answers `400` with `Expected object, received null` when `rep_range` is `null` ([app-ghisa #94](https://github.com/alessiopalomba/app-ghisa/pull/94), [hevy-mcp #301](https://github.com/chrisdoc/hevy-mcp/pull/301), [run #480](https://github.com/jhonnold/run/pull/480)). Mort never sends that, so it hasn't seen the refusal. The simulated Hevy is stricter and refuses any null set field on `PUT`.
+- Rep ranges written through the API were saved but showed as blank reps in the Hevy app in February 2026 ([hevy-mcp #261](https://github.com/chrisdoc/hevy-mcp/issues/261)). In Mort's live run the range was read back correctly and the owner saw it kept in Hevy, but a check in the phone app wasn't recorded.
 - `@` in a note may cause a `400` ([skill notes](https://mulerun.com/skillshub/@jakubrohleder/agent-toolkit~hevy:20260126150418)).
 - `POST /v1/routines` has returned `409` at least once ([hevy-mcp #1020](https://github.com/chrisdoc/hevy-mcp/issues/1020)). Mort treats that as unknown and checks.

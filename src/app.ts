@@ -69,7 +69,8 @@ export function createApp(cfg: Config, log: (line: string) => void = console.log
     res.setHeader('set-cookie',
       `${cookieName}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure ? '; Secure' : ''}`);
 
-  async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  /** `seen` carries what the error pages need to know about the lifter. */
+  async function handle(req: IncomingMessage, res: ServerResponse, seen: { gym: string | null }): Promise<void> {
     if (req.headers.host !== base.host) throw new HttpStop(421, `Open Mort at ${cfg.baseUrl}`);
     const url = new URL(req.url ?? '/', cfg.baseUrl);
     const path = url.pathname;
@@ -166,9 +167,10 @@ export function createApp(cfg: Config, log: (line: string) => void = console.log
         return;
       }
     }
+    const link = store.link(ownerId);
+    seen.gym = link?.gymName ?? null;
     if (connection.needsReconnect) throw new ReconnectNeeded(connection.refusal);
 
-    const link = store.link(ownerId);
     const at = `${method} ${path}`;
     const setupId = /^\/setup\/([^/]+)$/.exec(path)?.[1];
     const opMatch = /^\/op\/([\w-]+)(?:\/(apply|check|abandon))?$/.exec(path);
@@ -244,19 +246,20 @@ export function createApp(cfg: Config, log: (line: string) => void = console.log
       "default-src 'none'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
     if (secure) res.setHeader('strict-transport-security', 'max-age=31536000');
 
-    handle(req, res).catch((e: unknown) => {
+    const seen = { gym: null };
+    handle(req, res, seen).catch((e: unknown) => {
       if (res.headersSent) return void res.end();
       const plain: pages.Chrome = { fixture: cfg.fixture, csrf: '', username: null };
       const [status, title, lines] =
         e instanceof HttpStop ? [e.status, 'That didn\'t work', [e.message]]
         : e instanceof Stop ? [409, 'Mort stopped here', e.lines]
-        : e instanceof ReconnectNeeded ? [401, 'Connect Hevy again', [explain(e)]]
+        : e instanceof ReconnectNeeded ? [401, 'Connect Hevy again', []]
         : e instanceof HevyError ? [502, 'Hevy didn\'t complete that', [explain(e)]]
         : [500, 'Something went wrong in Mort', ['Nothing more was sent to Hevy. Go back and try again.']];
       // Name only: messages and stacks can carry request data.
       if (status === 500) log(`error ${e instanceof Error ? e.name : 'unknown'}`);
       res.writeHead(status, { 'content-type': 'text/html; charset=utf-8' });
-      res.end(pages.page(plain, title, pages.failure(title, lines, e instanceof ReconnectNeeded ? '/auth/hevy/start' : '/')));
+      res.end(pages.page(plain, title, e instanceof ReconnectNeeded ? pages.reconnect(title, seen.gym, e.said) : pages.failure(title, lines)));
     });
   });
   server.requestTimeout = 30_000;

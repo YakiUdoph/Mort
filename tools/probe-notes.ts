@@ -1,6 +1,7 @@
 /**
  * LIVE, writes to Hevy. Answers one question the documentation leaves open: does updating a routine
- * without `notes` erase a routine note? Hevy accepts `notes` on writes but doesn't document it on reads.
+ * without `notes` erase a routine note? Hevy accepts `notes` on writes but doesn't return it, so only
+ * looking in Hevy can answer this.
  *
  * Only touches the linked copy Mort created, and only when its exact name is given.
  * Stop `npm run dev` first: both would share one single-use refresh token.
@@ -43,7 +44,8 @@ try {
   record('probe_notes', { mode, returned, otherDifferences: differences.length });
   console.log(`Sent ${mode === 'set' ? 'a routine note' : 'an update without the notes field'}.`);
   console.log(`Read back: notes = ${returned}. Other differences: ${differences.length ? differences.join(' ') : 'none'}`);
-  console.log(`Now open "${title}" in Hevy and write down whether "Mort probe note" is visible.`);
+  console.log(`Now open "${title}" in Hevy and look for "Mort probe note". Don't type it in yourself.`);
+  console.log(mode === 'set' ? 'Write down whether Hevy shows the note Mort just sent.' : 'Write down whether the note Mort sent earlier is still there.');
 } catch (e) {
   console.error(e instanceof Error ? e.message : 'Failed');
   process.exitCode = 1;

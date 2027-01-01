@@ -8,11 +8,11 @@ import type { Store } from './store.ts';
 
 export class ReconnectNeeded extends Error {
   override name = 'ReconnectNeeded';
-  /** Hevy's own words when it refused to renew the connection. */
+  /** Hevy's own words for the page. `invalid_grant` only means access ended, so that code stays in the log. */
   readonly said: string;
   constructor(said = '') {
     super();
-    this.said = said;
+    this.said = said.replace(/^invalid_grant(: )?/, '');
   }
 }
 

@@ -27,13 +27,13 @@ export function fixtureConfig(port: number, hevyUrl: string, signInUrl = hevyUrl
   };
 }
 
-export async function startApp() {
+export async function startApp(dbPath = ':memory:') {
   const hevy = await startFakeHevy();
   // Every test signs in through a redirecting host, because the real Hevy has one.
   const oldHost = await startOldHost(hevy.url);
   const port = await freePort();
   const evidenceDir = mkdtempSync(join(tmpdir(), 'mort-evidence-'));
-  const cfg = { ...fixtureConfig(port, hevy.url, oldHost.url), evidenceDir };
+  const cfg = { ...fixtureConfig(port, hevy.url, oldHost.url), evidenceDir, dbPath };
   const logs: string[] = [];
   const app = createApp(cfg, (l) => logs.push(l));
   await new Promise<void>((r) => app.server.listen(port, 'localhost', r));

@@ -139,26 +139,66 @@ test('revoked access asks for a new connection, and reconnecting keeps the link'
   const review = await b.submit(await b.get(`/setup/${r.id}?gym=Home&row=0&q=dumbbell`), /^\/setup\//, { template: 'DB-BENCH', weight: '12' });
   await b.submit(review, /apply$/);
   t.hevy.revoke();
-  const gone = await b.submit(await b.get('/link'), /check$/);
-  assert.equal(gone.status, 401);
-  assert.match(gone.text, /Connect Hevy again/);
+  // The first answer comes from Hevy, later ones from what Mort stored. Both must say the same.
+  for (const gone of [await b.submit(await b.get('/link'), /check$/), await b.get('/link')]) {
+    assert.equal(gone.status, 401);
+    assert.match(gone.text, /Connect Hevy again/);
+    assert.match(gone.text, /Mort no longer has access to your Hevy account\./);
+    assert.match(gone.text, /Your linked Home routine is kept\./);
+    assert.match(gone.text, /<a class="button" href="\/auth\/hevy\/start">Connect Hevy<\/a>/);
+    assert.doesNotMatch(gone.text, /Go back|invalid_grant/);
+  }
   await b.connect();
   assert.match((await b.get('/')).text, /Home routine/);
 });
 
-test('a refused renewal shows Hevy\'s reason until the lifter reconnects, and logs it', async () => {
+test('a refused renewal is explained in plain words, and its code is only in the log', async () => {
   t.hevy.add('user-a', 'Push', pushDay());
   await b.connect();
   t.hevy.revoke();
   for (const visit of ['first', 'second']) {
     const page = await b.get('/setup');
     assert.equal(page.status, 401);
-    assert.match(page.text, /Connect again\. Hevy said: “invalid_grant”/, visit);
+    assert.match(page.text, /Mort no longer has access/, visit);
+    assert.doesNotMatch(page.text, /invalid_grant|Hevy said/, visit);
+    assert.doesNotMatch(page.text, /is kept/, 'nothing is linked yet, so nothing is claimed');
   }
   const renewals = t.evidence().entries.filter((e) => e.result === 'renewal_failed');
   assert.deepEqual(renewals.map((e) => [e.kind, e.status, e.said]), [['auth', 400, 'invalid_grant']]);
   await b.connect();
   assert.match((await b.get('/setup')).text, /Choose your main routine/);
+});
+
+test('a renewal refused for another reason still shows that reason until the lifter reconnects', async () => {
+  t.hevy.add('user-a', 'Push', pushDay());
+  await b.connect();
+  for (const [error, shown] of [['App suspended', 'App suspended'], ['invalid_grant: App removed', 'App removed']] as const) {
+    t.hevy.expireAccess();
+    t.hevy.refuseToken = () => ({ status: 400, body: { error } });
+    for (const visit of ['first', 'second']) assert.ok((await b.get('/setup')).text.includes(`Hevy said: “${shown}”`), `${error}, ${visit}`);
+    assert.equal(t.evidence().entries.at(-1)!.said, error);
+    t.hevy.refuseToken = null;
+    await b.connect();
+  }
+});
+
+test('access lost while applying: the code isn\'t shown, nothing is written, and the link survives', async () => {
+  const r = t.hevy.add('user-a', 'Push', pushDay());
+  await b.connect();
+  const review = await b.submit(await b.get(`/setup/${r.id}?gym=Home&row=0&q=dumbbell`), /^\/setup\//, { template: 'DB-BENCH', weight: '12' });
+  await b.submit(review, /apply$/);
+  t.hevy.edit(r, (x) => { x.exercises[0]!.sets.push({ ...x.exercises[0]!.sets[0]! }); });
+  const change = await b.submit(await b.get('/link'), /check$/);
+  const before = t.hevy.writes().length;
+  t.hevy.revoke();
+  const lost = await b.submit(change, /apply$/);
+  assert.match(lost.text, /Mort no longer has access[\s\S]*Your linked Home routine is kept/);
+  assert.equal(t.hevy.writes().length, before);
+  await b.connect();
+  const result = await b.get(lost.url);
+  assert.match(result.text, /Nothing was saved[\s\S]*Connect again/);
+  for (const page of [lost, result]) assert.doesNotMatch(page.text, /invalid_grant/);
+  assert.match((await b.submit(await b.get('/link'), /check$/)).text, /3 → 4/);
 });
 
 test('a renewal Hevy can\'t answer now: reason shown and logged without tokens, and the connection is kept', async () => {

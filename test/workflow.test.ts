@@ -29,7 +29,10 @@ const linkUp = async () => {
   t.hevy.calls.length = 0;
   return t.hevy.routines.find((r) => r.title === 'Push (Home)')!;
 };
+/** What the lifter reads, without markup. */
+const plain = (text: string) => text.replace(/<[^>]+>/g, '');
 const check = async () => b.submit(await b.get('/link'), /^\/link\/check$/);
+const REFRESH = /Refresh Hevy before you edit this routine there\. A page that was already open can overwrite this change\./;
 const addSet = (r: FakeRoutine, n = 1) => t.hevy.edit(r, (x) => {
   for (let i = 0; i < n; i++) x.exercises[0]!.sets.push({ ...x.exercises[0]!.sets[0]! });
 });
@@ -43,6 +46,7 @@ test('create: one new routine, swap and home load used, everything else copied, 
   assert.equal(t.hevy.writes().length, 0, 'previewing writes nothing');
   const done = await b.submit(review, /apply$/);
   assert.match(done.text, /Saved and checked/);
+  assert.match(done.text, REFRESH);
   assert.equal(t.hevy.writes().length, 1);
   assert.deepEqual(main, before);
   const home = t.hevy.routines.find((r) => r.title === 'Push (Home)')!;
@@ -62,6 +66,7 @@ test('main 3 to 4: same home routine, swap and load kept, then a second check wr
   assert.equal(t.hevy.writes().length, 0);
   const done = await b.submit(review, /apply$/);
   assert.match(done.text, /Saved and checked/);
+  assert.match(done.text, REFRESH);
   assert.deepEqual(t.hevy.writes().map((w) => [w.method, w.path]), [['PUT', `/v1/routines/${home.id}`]]);
   assert.deepEqual(home.exercises[0]!.sets.map((s) => s.weight_kg), [12, 12, 12, 12]);
   assert.deepEqual(home.exercises[0]!.notes, ['Neutral grip']);
@@ -182,7 +187,36 @@ test('the approved change becomes the new baseline, so a later home edit is loca
   addSet(main);
   await b.submit(await check(), /apply$/);
   addSet(home);
-  assert.match((await check()).text, /You changed this one here only, so it stays at <span class="n">5</);
+  const kept = (await check()).text;
+  assert.match(plain(kept), /You changed this one here only, so it stays at 5 sets\. Main has 4\./);
+  assert.doesNotMatch(kept, /up to date/);
+});
+
+test('an open Hevy page puts the home routine back after a save: both counts shown, not called up to date, nothing written', async () => {
+  const home = await linkUp();
+  const old = structuredClone(home.exercises);
+  addSet(main);
+  await b.submit(await check(), /apply$/);
+  t.hevy.edit(home, (r) => { r.exercises = old; });
+  const kept = await check();
+  assert.match(kept.text, /<h1>Nothing to save, but the set counts differ<\/h1>/);
+  assert.match(plain(kept.text), /Bench Press \(Dumbbell\).*You changed this one here only, so it stays at 3 sets\. Main has 4\./);
+  assert.doesNotMatch(kept.text, /up to date|Apply change/);
+  assert.equal(t.hevy.writes().length, 1);
+  addSet(home);
+  assert.match((await check()).text, /is up to date/, 'the counts match again');
+});
+
+test('a home-only edit that ends at the same count as main is up to date', async () => {
+  const home = await linkUp();
+  addSet(home);
+  addSet(main);
+  addSet(main);
+  await b.submit(await b.submit(await check(), /^\/link\/check$/, { 'choice:r0': 'home' }), /apply$/);
+  addSet(home);
+  const same = (await check()).text;
+  assert.match(same, /is up to date/);
+  assert.match(plain(same), /stays at 5 sets\. Main has 5\./);
 });
 
 test('double tap on create makes one copy', async () => {
@@ -201,9 +235,14 @@ test('home-only edit is kept; both changed asks; each choice does what it says',
   assert.match(ask.text, /Before: main 3, here 3\. Now: main 4, here 5\./);
   assert.doesNotMatch(ask.text, /Apply change/);
   const keep = await b.submit(ask, /^\/link\/check$/, { 'choice:r0': 'home' });
-  assert.match((await b.submit(keep, /apply$/)).text, /Nothing was changed in Hevy/);
+  const confirmed = await b.submit(keep, /apply$/);
+  assert.match(confirmed.text, /Nothing was changed in Hevy/);
+  assert.doesNotMatch(confirmed.text, REFRESH, 'there is no change to overwrite');
   assert.equal(t.hevy.writes().length, 0);
-  assert.match((await check()).text, /is up to date/);
+  const later = (await check()).text;
+  assert.match(later, /Nothing to save, but the set counts differ/);
+  assert.match(plain(later), /You chose to keep this one at 5 sets\. Main has 4\./);
+  assert.doesNotMatch(later, /up to date/);
   addSet(main, 2);
   const use = await check();
   assert.match(use.text, /5 → 6/);
