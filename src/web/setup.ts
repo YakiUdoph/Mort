@@ -12,6 +12,9 @@ import { typedWeight } from './units.ts';
 
 export const nameOf = (r: UnreadableRoutine) => r.title ?? 'A routine whose name Mort can’t read';
 
+/** What a free Hevy account can hold. */
+const FREE_ROUTINES = 4;
+
 export function chooseRoutine(c: Chrome, { routines, unreadable }: RoutineList): Html {
   const total = routines.length + unreadable.length;
   return html`
@@ -19,7 +22,7 @@ export function chooseRoutine(c: Chrome, { routines, unreadable }: RoutineList):
 <h1>Which routine do you follow at your main gym?</h1>
 ${total === 0
     ? html`<div class="pane word"><h2>You have no routines yet</h2><p>In Hevy, open Workout, tap New Routine, add an exercise with three identical sets and save. Then refresh this page.</p><div class="acts"><a class="btn" href="/setup">Refresh</a></div></div>`
-    : html`<div class="routines${total > 6 && ' many'}">${routines.map((r) => html`<a class="rt pane" href="/setup/${encodeURIComponent(r.id)}"><span class="fan" aria-hidden="true">${r.exercises.slice(0, 3).map((e) => html`<img src="${c.pic(e.templateId)}" alt="" loading="lazy">`)}</span><b>${r.title}</b><span>${counted(r.exercises.length, 'exercise')}</span></a>`)}
+    : html`${total >= FREE_ROUTINES && html`<div class="memo"><p>Free Hevy accounts can keep ${FREE_ROUTINES} routines, and you have ${total}. Mort adds one, so delete one you don’t need in Hevy first. With Hevy Pro you can go on.</p></div>`}<div class="routines${total > 6 && ' many'}">${routines.map((r) => html`<a class="rt pane" href="/setup/${encodeURIComponent(r.id)}"><span class="fan" aria-hidden="true">${r.exercises.slice(0, 3).map((e) => html`<img src="${c.pic(e.templateId)}" alt="" loading="lazy">`)}</span><b>${r.title}</b><span>${counted(r.exercises.length, 'exercise')}</span></a>`)}
 ${unreadable.map((r) => html`<div class="rt pane off"><b>Unavailable: ${nameOf(r)}</b><span>Hevy’s data for this routine isn’t in the format Mort expects.<br><small>${r.reason}</small></span></div>`)}</div>
 <p class="again"><a class="btn quiet small" href="/setup">Refresh</a></p>`}
 <div class="leave">${post(c, '/disconnect', 'Disconnect and delete my data', { look: 'quiet small' })}</div>
@@ -90,8 +93,8 @@ interface Option {
   picture: string;
   /** Why it can't be picked. */
   not?: string | undefined;
-  /** Shown in the big panel once picked. */
-  note?: string | undefined;
+  /** Hevy keeps no weight for it, so there is nothing to type. */
+  noWeight?: boolean;
 }
 
 function finder(f: SetupForm, options: Option[], found: number, picked: string): Html {
@@ -101,7 +104,7 @@ function finder(f: SetupForm, options: Option[], found: number, picked: string):
   return html`<div class="swapside"><div class="finder"><h2 id="kit">${title}</h2>
 <div class="seek"><label class="field"><span class="vh">Search all exercises</span><input name="q" type="search" enterkeyhint="search" autocomplete="off" maxlength="80" placeholder="Search all exercises" value="${f.q}"></label><button class="btn dark small" name="do" value="find" formnovalidate>Search</button></div>
 ${f.q && html`<p class="back">${found > MOST_MATCHES && 'Add a word to narrow it down. '}<button class="text" name="do" value="suggest" formnovalidate>Show suggestions</button></p>`}</div>
-<div class="options${options.length > 8 && ' many'}" id="find" role="radiogroup" aria-labelledby="kit">${options.map((o) => html`<label class="opt pane${o.not && ' not'}"><input class="vh" type="radio" name="template" value="${o.value}"${o.value === picked && html` checked`}${o.not && html` disabled`}><img src="${o.picture}" alt=""><span>${o.label}${o.not && html`<small>${o.not}</small>`}</span></label>`)}</div>
+<div class="options${options.length > 8 && ' many'}" id="find" role="radiogroup" aria-labelledby="kit">${options.map((o) => html`<label class="opt pane${o.not && ' not'}${o.noWeight && ' no-weight'}"><input class="vh" type="radio" name="template" value="${o.value}"${o.value === picked && html` checked`}${o.not && html` disabled`}><img src="${o.picture}" alt=""><span>${o.label}${o.not && html`<small>${o.not}</small>`}</span></label>`)}</div>
 ${found === 0 && html`<p class="pane none">${nothing}</p>`}</div>`;
 }
 
@@ -120,6 +123,7 @@ const WHY_NOT = {
 
 export function setup(c: Chrome, r: Routine, f: SetupForm, templates: ExerciseTemplate[], problems: string[]): Html {
   const byId = new Map(templates.map((t) => [t.id, t]));
+  const weighed = (id: string) => LOADED_TYPES.includes(byId.get(id)?.type ?? '');
   const typeOf = (e: RoutineExercise) => byId.get(e.templateId)?.type ?? '';
   const stop = (e: RoutineExercise) => cannotSwap(e, byId.get(e.templateId)?.type);
   const problem = [...problems];
@@ -156,19 +160,19 @@ export function setup(c: Chrome, r: Routine, f: SetupForm, templates: ExerciseTe
     ...shown.map((t): Option => ({
       value: t.id, label: `${t.title}${t.isCustom ? ' (custom)' : ''}`, picture: picture(t.equipment),
       not: t === mine ? undefined : taken.has(t.id) ? `Used for ${taken.get(t.id)}` : r.exercises.some((e) => e.templateId === t.id) ? 'Already in this routine' : undefined,
-      note: LOADED_TYPES.includes(t.type) ? undefined : 'Hevy doesn’t keep a weight for this one. Leave the weight empty.',
+      noWeight: !weighed(t.id),
     })),
   ];
   const unit = now?.unit ?? [...swaps.values()].findLast((s) => s.weight !== '')?.unit ?? 'kg';
   const warm = warmups(from).length;
   const next = r.exercises.findIndex((e, i) => i > chosen && !stop(e));
-  const unclear = (s?: SwapForm) => byId.has(s?.pick ?? '') && Number.isNaN(typedWeight(s!.weight));
+  const unclear = (s?: SwapForm) => weighed(s?.pick ?? '') && Number.isNaN(typedWeight(s!.weight));
   const answered = (i: number) => (Boolean(swaps.get(i)?.pick) && !unclear(swaps.get(i))) || stop(r.exercises[i]!) !== null;
   const state = (i: number): string => {
     const s = swaps.get(i);
     const to = byId.get(s?.pick ?? '');
     if (to && unclear(s)) return `${to.title}, check the weight`;
-    if (to) return `${to.title}, ${s!.weight.trim() ? `${s!.weight.trim()} ${s!.unit}` : 'no weight'}`;
+    if (to) return `${to.title}, ${weighed(to.id) && s!.weight.trim() ? `${s!.weight.trim()} ${s!.unit}` : 'no weight'}`;
     return answered(i) ? 'Stays the same' : i === chosen ? 'Choosing now' : 'Not done yet';
   };
   return html`
@@ -183,9 +187,9 @@ ${problem.length > 0 && html`<div class="memo alert" role="alert"><h2>Mort stopp
 <div class="bench">${!why && finder(f, options, all.length, mine?.id ?? keep)}
 <div class="pane big"><div class="was"><img src="${pictureOf(from)}" alt=""><p>${from.title}<span class="n">${inMain(from, typeOf(from))}</span></p></div>
 ${why ? html`<h2>Mort can’t swap this one</h2><p>${WHY_NOT[why]} It stays the same in your copy.</p>`
-    : html`${options.map((o, i) => html`<div class="choice"><div class="hero-obj"><img src="${o.picture}" alt=""></div><h2>${i === 0 ? from.title : o.label}</h2>${i === 0 ? html`<p>Stays the same in your copy, with main’s weights. To swap it, pick what you do there instead.</p>` : o.note && html`<p>${o.note}</p>`}</div>`)}
+    : html`${options.map((o, i) => html`<div class="choice"><div class="hero-obj"><img src="${o.picture}" alt=""></div><h2>${i === 0 ? from.title : o.label}</h2>${i === 0 ? html`<p>Stays the same in your copy, with main’s weights. To swap it, pick what you do there instead.</p>` : o.noWeight && html`<p>Hevy doesn’t keep a weight for this one.</p>`}</div>`)}
 <div class="weight"><p id="kg">Weight you use there, for every set. Leave it empty if you don’t want to set one.${warm > 0 && ` ${warm === 1 ? 'The warm-up set isn’t' : `The ${warm} warm-up sets aren’t`} copied.`}</p>
-<div class="step"><button type="button" data-step="-1" aria-label="Less weight" hidden>−</button><label><span class="vh">Weight you use there</span><input name="weight" class="n" inputmode="decimal" autocomplete="off" maxlength="8" value="${now?.weight ?? ''}" aria-describedby="kg"></label><button type="button" data-step="1" aria-label="More weight" hidden>+</button>
+<div class="step"><button type="button" data-step="-1" aria-label="Less weight" hidden>−</button><label><span class="vh">Weight you use there</span><input name="weight" class="n" inputmode="decimal" autocomplete="off" maxlength="8" placeholder="Weight" value="${now?.weight ?? ''}" aria-describedby="kg"></label><button type="button" data-step="1" aria-label="More weight" hidden>+</button>
 <span class="unit" role="radiogroup" aria-label="Unit">${(['kg', 'lb'] as const).map((u) => html`<label><input class="vh" type="radio" name="unit" value="${u}"${u === unit && html` checked`}><span>${u}</span></label>`)}</span></div></div>`}
 <div class="onward">${next >= 0 && html`<button class="btn quiet" name="next" value="${next}" formnovalidate>Next exercise</button>`}<button class="btn dark" name="do" value="review">Review routine</button></div></div></div>
 </form></div></section>`;

@@ -20,9 +20,10 @@ On 31 December 2026 and 1 January 2027, 73 successful answers were compared with
 | Answer to a create or update | `{"routine": {...}}` | The same | Also accepts a bare or empty answer, and always reads back |
 | Notes on the routine | Accepted on writes, not in the read schema | Accepted on an update, **never returned** | See below |
 | Staying connected | Access tokens last 1 hour | Reads still worked hours later without a new sign-in | Renews when needed |
+| A fifth routine on a free account | `403` with `routine-limit-exceeded`. Free accounts hold 4 | Refused with `routine-limit-exceeded`, 1 January 2027, seen by the owner. Mort said "Nothing was saved" | Says so, and mentions the limit on the setup page from 4 routines on |
 | Access removed in Hevy's settings | No details | `401`, then `invalid_grant` when renewing | Asks the lifter to connect again and keeps the link |
 
-Not seen yet: a warm-up, drop or failure set, a set without a weight, an exercise in a superset, a routine outside a folder, an exercise without a rest time, any value in `distance_meters`, `duration_seconds` or `custom_metric`, a declined sign-in, and the routine limit.
+Not seen yet: a warm-up, drop or failure set, a set without a weight, an exercise in a superset, a routine outside a folder, an exercise without a rest time, any value in `distance_meters`, `duration_seconds` or `custom_metric`, and a declined sign-in.
 
 ### Notes on the routine
 
@@ -56,7 +57,7 @@ Mort sent one routine note, then an update without the `notes` field. Hevy accep
 | Weight | Kilograms only | Shows kg and lb. The lifter's unit would need a third permission |
 | Unknown fields | Not covered | Refuses to rewrite the routine and names the field |
 | Routine limit | `403` with `routine-limit-exceeded`. Free accounts hold 4 | Says so only on that exact code |
-| Refused request | A message or code in `error`, sometimes with `message` | Shows it for every refusal, including a failed sign-in or renewal, cut to 200 characters. The local log gets it without tokens or routine contents |
+| Refused request | A message or code in `error`, sometimes with `message` | Shows it for every refusal except the routine limit, including a failed sign-in or renewal, cut to 200 characters. The local log gets it without tokens or routine contents |
 | Deleting | No endpoint | Tells the lifter to do it in Hevy |
 
 ## Limits

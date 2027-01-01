@@ -32,12 +32,12 @@ ${step(0, plates(3), '3 sets', go(1, 'Add a set'))}${step(1, plates(4, { fresh: 
 </section>
 
 <section class="carry" id="how"><div class="wrap">
-<h2>Only the number of sets moves.</h2>
+<h2>Sets go across. <span>The rest stays yours.</span></h2>
 <div class="carry-pic"><figure>${pic('barbell')}<figcaption>Main gym, 40&nbsp;kg</figcaption></figure>
 <div class="carry-sets">${plates(4)}<span>4 sets</span></div>
 <figure>${pic('pair')}<figcaption>Home, 14&nbsp;kg each</figcaption></figure></div>
 <div class="two"><div><h3>Goes across</h3><p>You go from 3 sets to 4 at your main gym. Mort shows you the same change for home and waits for your yes.</p></div>
-<div><h3>Stays as you left it</h3><p>Your home exercise, your home weight, your exercise notes, your rest times and your rep range.</p></div></div>
+<div><h3>Stays as you left it</h3><p>Your home exercise, the weight and reps of the sets you already have, your exercise notes and your rest times.</p></div></div>
 </div></section>
 
 <section class="steps"><div class="wrap"><h2>Set it up once.</h2><ol>
@@ -83,5 +83,5 @@ export const about = (c: Chrome): Html => html`
 <p class="lead">Your main gym has the rack. Home has the dumbbells. Keeping both routines in step by hand is easy to forget, so Mort does the remembering and leaves the decisions to you.</p>
 <div class="about-grid"><div><h2>What Hevy will ask you to allow</h2>${asks}</div>
 <div id="privacy"><h2>What Mort keeps</h2>${privacy(c.hosted)}</div>
-<div><h2>What Mort can’t do yet</h2><ul><li>It links one pair of routines.</li><li>It only adds or removes working sets at the end. Changed reps, weights and rest times are left to you.</li><li>It copies the weight of a new set only if you didn’t swap the exercise and your copy still matches main. Otherwise the new set gets the weight you use here, or Mort asks.</li><li>It never changes warm-ups after the copy is made, and a swapped exercise starts without them.</li><li>It leaves drop sets and failure sets to you.</li><li>It uses one weight for all sets of a swapped exercise.</li><li>It can’t see a note written on the whole routine.</li></ul></div></div>
+<div><h2>What Mort can’t do yet</h2><ul><li>It links one pair of routines.</li><li>It only adds or removes working sets at the end. Changed reps, weights and rest times are left to you.</li><li>It copies the weight of a new set only if you didn’t swap the exercise and your copy matches main up to that set. Otherwise the new set gets the weight you use here, or Mort asks.</li><li>It never changes warm-ups after the copy is made, and a swapped exercise starts without them.</li><li>It leaves drop sets and failure sets to you.</li><li>It uses one weight for all sets of a swapped exercise.</li><li>It can’t see a note written on the whole routine.</li></ul></div></div>
 </div></section>`;

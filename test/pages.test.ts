@@ -1,5 +1,6 @@
 // FIXTURE TESTS. What the pages show and how they work without JavaScript, against a SIMULATED Hevy.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, test } from 'node:test';
 import { Browser, startApp } from './support/browser.ts';
 import type { Page } from './support/browser.ts';
@@ -120,10 +121,49 @@ test('exercises Mort can\'t swap say why, and setup starts at the first one it c
   assert.equal(pressed(await open('?row=99')), '2', 'an exercise that isn\'t there');
 });
 
-test('a replacement without a weight says so', async () => {
-  const page = await press(await open(), { do: 'find', q: 'push up' });
-  assert.match(page.text, /Hevy doesn’t keep a weight for this one/);
-  assert.match((await press(page, { do: 'review', template: 'RING-PUSHUP' })).text, /Create Full Body \(Home\)\?/);
+test('a replacement without a weight says only that, and a weight typed for another pick is never sent', async () => {
+  const page = await press(await open(), { do: 'find', q: 'p' });
+  const cards = [...page.text.matchAll(/class="(opt [^"]*)"><input class="vh" type="radio" name="template" value="([^"]+)"/g)];
+  const without = cards.filter(([, look]) => look!.includes('no-weight')).map(([, , id]) => id);
+  assert.ok(without.includes('PUSHUP') && without.includes('RING-PUSHUP') && !without.includes('DB-BENCH') && !without.includes('keep'));
+  assert.equal(page.text.match(/<p>Hevy doesn’t keep a weight for this one\.<\/p>/g)?.length, without.length);
+  assert.doesNotMatch(page.text, /Leave the weight empty/);
+  // The style sheet hides the weight for these, so it works without JavaScript. The field itself is still sent.
+  assert.match(readFileSync('public/mort.css', 'utf8'), /\.bench:has\(:is\(\.opt:nth-child\(1\),\.no-weight\)>:checked\) \.weight\{display:none\}/);
+
+  for (const weight of ['30', 'heavy', '99999999']) {
+    const other = await press(page, { go: '1', template: 'RING-PUSHUP', weight });
+    assert.match(plain(other.text), /Bench Press \(Barbell\) Ring Push Up, no weight/);
+    assert.match(other.text, /1 of \d exercises done/, weight);
+    const review = await press(page, { do: 'review', template: 'RING-PUSHUP', weight });
+    assert.match(plain(review.text), /Home: Ring Push Up Bodyweight, /, weight);
+  }
+  const made = await b.submit(await press(page, { do: 'review', template: 'RING-PUSHUP', weight: '30' }), /apply$/);
+  assert.match(made.text, /Home routine created/);
+  assert.ok(home().exercises[0]!.sets.every((s) => s.weight_kg === null));
+});
+
+test('the weight typed earlier is back when an exercise that takes one is picked again', async () => {
+  let page = await press(await open(), { go: '1', template: 'RING-PUSHUP', weight: '30' });
+  page = await press(page, { go: '0' });
+  assert.equal(typed(page, 'weight'), '30');
+  assert.match(plain((await press(page, { do: 'review', template: 'DB-BENCH' })).text), /Home: Bench Press \(Dumbbell\) 30 kg/);
+});
+
+test('from 4 routines on, setup says what a free account holds, and nothing is blocked', async () => {
+  const note = (n: number) => `Free Hevy accounts can keep 4 routines, and you have ${n}. Mort adds one, so delete one you don’t need in Hevy first. With Hevy Pro you can go on.`;
+  for (let i = 2; i <= 3; i++) t.hevy.add('user-a', `Day ${i}`, pushDay());
+  assert.doesNotMatch((await b.get('/setup')).text, /Free Hevy accounts/, '3 routines');
+  for (const n of [4, 5]) {
+    // One Mort can't read takes up a place as well.
+    t.hevy.add('user-a', `Day ${n}`, pushDay(), n === 5 ? { raw: { exercises: 'odd' } } : {});
+    const page = (await b.get('/setup')).text;
+    assert.ok(plain(page).includes(note(n)), `${n} routines`);
+    assert.ok(page.indexOf('Free Hevy accounts') < page.indexOf('class="rt pane"'), 'above the routines');
+    assert.equal(page.match(/class="rt pane" href/g)?.length, 4, 'all of them can still be picked');
+  }
+  t.hevy.opts.freeLimit = 99;
+  assert.match((await link()).text, /Home routine created/, 'with Hevy Pro');
 });
 
 test('nothing to suggest: the page asks to search', async () => {
@@ -254,4 +294,8 @@ test('every warning from the earlier design is still there', async () => {
   const unsure = await b.submit(await check(), /apply$/);
   assert.match(plain(unsure.text), /Mort doesn’t know yet whether this was saved, and won’t send it again until it does\./);
   assert.match((await b.submit(unsure, /check$/)).text, /Saved and checked/);
+});
+
+test('no fade between pages: Chrome drops every tap while one runs', () => {
+  assert.doesNotMatch(readFileSync('public/mort.css', 'utf8'), /@view-transition/);
 });

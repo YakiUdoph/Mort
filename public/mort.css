@@ -21,7 +21,8 @@ a{color:inherit}button{font:inherit;color:inherit;cursor:pointer}
 .btn.dark{background:var(--velvet);color:var(--ochre)}
 .btn.small{min-height:44px;padding:0 20px;font-size:16px}
 .btn.quiet{background:none;box-shadow:inset 0 0 0 1.5px currentColor;color:inherit}
-.btn.wait{pointer-events:none}.btn.wait::after,.dock.busy .acts::after{content:"";width:20px;height:20px;border-radius:50%;border:3px solid currentColor;border-right-color:transparent;animation:spin .8s linear infinite}
+button.btn.wait{pointer-events:none}.btn.wait::after,a.wait::after,.dock.busy .acts::after{content:"";width:20px;height:20px;border-radius:50%;border:3px solid currentColor;border-right-color:transparent;animation:spin .8s linear infinite}
+a.wait:not(.btn)::after{display:inline-block;width:16px;height:16px;border-width:2.5px;margin-left:8px;vertical-align:-2px}.rt.wait::after{position:absolute;top:18px;right:18px}
 .text{border:0;padding:10px 4px;background:none;font-weight:600;text-decoration:underline;text-underline-offset:3px}
 .fixture{position:fixed;z-index:40;top:0;left:50%;transform:translateX(-50%);padding:0 12px;font-size:10px;line-height:14px;font-weight:600;white-space:nowrap;border-radius:0 0 8px 8px;background:#fff;color:#2a1219}
 
@@ -86,7 +87,7 @@ a{color:inherit}button{font:inherit;color:inherit;cursor:pointer}
 
 /* What moves */
 .carry{background:var(--velvet);padding-block:clamp(72px,10vw,140px)}
-.carry h2,.steps h2,.stops h2{font-size:clamp(34px,5vw,68px);max-width:15ch}
+.carry h2,.steps h2,.stops h2{font-size:clamp(34px,5vw,68px)}.steps h2,.stops h2{max-width:15ch}.carry h2 span{display:inline-block}
 .carry-pic{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:clamp(12px,4vw,60px);margin-block:clamp(36px,5vw,72px)}
 .carry-pic figure{text-align:center}.carry-pic img{width:min(100%,360px);margin:auto;filter:drop-shadow(0 34px 24px rgb(0 0 0/.45))}
 .carry-pic figcaption{margin-top:22px;font-weight:560}
@@ -138,8 +139,8 @@ footer{background:var(--deep);padding-block:44px 120px;font-size:16px}footer .wr
 .bench:has(.opt:nth-child(12)>:checked) .choice:nth-of-type(13),
 .bench:has(.opt:nth-child(13)>:checked) .choice:nth-of-type(14),
 .bench:has(.opt:nth-child(14)>:checked) .choice:nth-of-type(15){display:grid}
-/* An exercise that stays the same keeps main's weights, so there is nothing to type. What was typed is kept. */
-.bench:has(.opt:nth-child(1)>:checked) .weight{display:none}
+/* An exercise that stays the same keeps main's weights, and some take none, so there is nothing to type. What was typed is kept. */
+.bench:has(:is(.opt:nth-child(1),.no-weight)>:checked) .weight{display:none}
 .opt.not{cursor:not-allowed}.opt.not img{opacity:.45}.opt small{display:block;font-weight:500;font-size:14px}
 .onward{display:flex;flex-wrap:wrap;gap:10px}.onward .btn{flex:1 1 auto}
 .progress{margin-top:18px;font-weight:560;font-size:16px}.pickrow{align-items:center}
@@ -150,8 +151,10 @@ footer{background:var(--deep);padding-block:44px 120px;font-size:16px}footer .wr
 .step{display:flex;flex-wrap:wrap;align-items:center;gap:6px}.step button{width:50px;height:50px;border-radius:50%;border:0;background:var(--velvet);color:var(--ochre);font-size:26px;line-height:1;display:grid;place-items:center;transition:transform .2s var(--ease)}.step button:active{transform:scale(.9)}
 .step>label{display:flex;flex:none;max-width:100%}
 /* The box grows with the weight, so 102.5 never looks like 102. Browsers that can't do that get a wider box with smaller digits. */
-.step input.n{width:5.1ch;max-width:100%;height:50px;border:0;background:rgb(65 34 41/.1);text-align:center;color:inherit;font:660 28px/1 Archivo,sans-serif;font-stretch:118%;letter-spacing:-.03em;padding:0 .1em;border-radius:14px}
-@supports(field-sizing:content){.step input.n{field-sizing:content;width:auto;min-width:2.4ch;height:1.15em;font-size:clamp(38px,4.4vw,60px)}}
+.step input.n{width:5.1ch;max-width:100%;height:50px;border:0;background:rgb(255 250 238/.82);box-shadow:inset 0 0 0 2px rgb(65 34 41/.62);text-align:center;color:inherit;font:660 28px/1 Archivo,sans-serif;font-stretch:118%;letter-spacing:-.03em;padding:0 .1em;border-radius:14px}
+@supports(field-sizing:content){.step input.n{--digits:clamp(38px,4.4vw,60px);field-sizing:content;width:auto;min-width:2.4ch;height:calc(1.15*var(--digits));font-size:var(--digits)}}
+/* Empty: the word in the middle of the box, as in the search box. */
+.step input.n:placeholder-shown{padding:0 clamp(8px,1.4vw,20px);font-size:18px;font-weight:560;font-stretch:100%;letter-spacing:0}.step input.n::placeholder{color:rgb(65 34 41/.72);opacity:1}
 .weight p{flex:1 1 100%;font-weight:560;font-size:16px}
 .options{display:grid;grid-template-columns:1fr 1fr;gap:16px;perspective:1600px}
 .opt{border:0;text-align:center;display:grid;gap:10px;align-content:center;justify-items:center;font-weight:600;line-height:1.25;min-height:150px;transform:rotateY(-7deg);transition:transform .5s var(--ease),background .25s}
@@ -267,7 +270,5 @@ html:has(.dock){scroll-padding-bottom:150px}body:has(.dock) footer{padding-botto
   html:has(.dock){scroll-padding-bottom:min(290px,40svh)}body:has(.dock) footer{padding-bottom:300px}
   .opt{min-height:128px;padding:12px 8px;font-size:15px}.opt img{height:64px}.studio .options{gap:10px}.seek{max-width:none;flex-basis:100%}.weight .btn{width:100%}
 }
-@media(max-width:380px){.step{gap:4px}.step button{width:44px;height:44px}@supports(field-sizing:content){.step input.n{font-size:33px}}}
-/* Going from one page to the next fades, and the bar and the dock stay in place */
-@media(prefers-reduced-motion:no-preference){@view-transition{navigation:auto}.bar{view-transition-name:bar}.dock{view-transition-name:dock}}
+@media(max-width:380px){.step{gap:4px}.step button{width:44px;height:44px}@supports(field-sizing:content){.step input.n{--digits:33px}}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}html{scroll-behavior:auto}}

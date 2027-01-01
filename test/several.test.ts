@@ -224,6 +224,19 @@ test('an exercise that isn\'t swapped gets main\'s new sets as they are, and the
   assert.equal(t.hevy.writes().length, 2);
 });
 
+test('weights raised by hand in both routines, then a set added in main: it comes over as it is', async () => {
+  const there = await linkUp();
+  for (const r of [main, there]) t.hevy.edit(r, (x) => { for (const s of x.exercises[2]!.sets) s.weight_kg! += 2.5; });
+  assert.match(dock(await check()), /is up to date/);
+  t.hevy.edit(main, (r) => { r.exercises[2]!.sets.push(set(37.5, 5)); });
+  const review = await check();
+  assert.match(dock(review), /Dumbbell Row: 3 to 4 sets New set: 5 reps, 37\.5 kg \(82\.7 lb\)\. Nothing else changes\./);
+  await b.submit(review, /apply$/);
+  assert.deepEqual(there.exercises[2], main.exercises[2]);
+  assert.match(dock(await check()), /is up to date/);
+  assert.equal(t.hevy.writes().length, 1);
+});
+
 test('an exercise that isn\'t swapped, with a weight changed here or an earlier one in main: as before', async () => {
   const there = await linkUp();
   t.hevy.edit(there, (r) => { r.exercises[2]!.sets.at(-1)!.weight_kg = 30; });

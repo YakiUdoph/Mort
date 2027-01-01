@@ -96,8 +96,17 @@
       say.forEach((el, i) => { el.textContent = text[i]; });
     } else e.submitter?.classList.add('wait');
   });
+  // Links wait as well. One that stays on this page only has to close the menu.
+  const menu = $('#menu');
+  document.addEventListener('click', (e) => {
+    const link = e.target.closest('a[href]');
+    if (!link || e.defaultPrevented || e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || link.origin !== location.origin) return;
+    if (link.hash && link.pathname + link.search === location.pathname + location.search) menu.open = false;
+    else link.classList.add('wait');
+  });
   addEventListener('pageshow', (e) => {
     if (!e.persisted) return;
+    menu.open = false;
     for (const b of document.querySelectorAll('.wait')) b.classList.remove('wait');
     dock?.classList.remove('busy');
     say?.forEach((el, i) => { el.textContent = before[i]; });
@@ -118,6 +127,4 @@
   const center = (c) => { chips.scrollLeft = c.offsetLeft - (chips.clientWidth - c.offsetWidth) / 2; };
   if (chips && chip) center(chip);
   chips?.addEventListener('focusin', (e) => { if (e.target.matches(':focus-visible')) center(e.target); });
-  const menu = $('#menu');
-  menu.addEventListener('click', (e) => { if (e.target.closest('a')) menu.open = false; });
 }

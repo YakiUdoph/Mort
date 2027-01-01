@@ -389,8 +389,8 @@ export class Service {
 
 const hevySaid = (e: unknown) => ((e instanceof HevyError || e instanceof ReconnectNeeded) && e.said ? ` Hevy said: “${e.said}”` : '');
 
-/** Says only what Hevy's answer supports, then Hevy's own words if it gave any. */
-export const explain = (e: unknown): string => cause(e) + hevySaid(e);
+/** Says only what Hevy's answer supports, then Hevy's own words if it gave any. At the routine limit both say the same. */
+export const explain = (e: unknown): string => cause(e) + (e instanceof HevyError && e.kind === 'routine_limit' ? '' : hevySaid(e));
 
 function cause(e: unknown): string {
   if (e instanceof ReconnectNeeded) return 'Hevy no longer accepts this connection. Connect again.';

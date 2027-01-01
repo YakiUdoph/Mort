@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import type { Config } from './config.ts';
 import type { Choices } from './core/compare.ts';
+import { LOADED_TYPES } from './core/content.ts';
 import { safeEqual } from './crypto.ts';
 import { recordExchange, refusal } from './evidence.ts';
 import type { Recorder } from './evidence.ts';
@@ -263,10 +264,13 @@ export function createApp(cfg: Config, { store, record, log, files }: Host): App
         if (press === 'find' || (press === 'enter' && f.q !== form.get('was'))) return back({}, 'find');
         try {
           const swaps: SwapInput[] = [];
+          const types = new Map((await service.templates(ownerId)).map((t) => [t.id, t.type]));
           for (const [index, s] of [...f.swaps].sort(([a], [b]) => a - b)) {
             if (!s.pick || s.pick === KEEP) continue;
             try {
-              swaps.push({ index, templateId: s.pick, weightKg: parseWeight(s.weight, s.unit) });
+              // A weight typed for an earlier pick is still in the form, but out of sight, when this one takes none.
+              const loaded = LOADED_TYPES.includes(types.get(s.pick) ?? '');
+              swaps.push({ index, templateId: s.pick, weightKg: loaded ? parseWeight(s.weight, s.unit) : null });
             } catch (e) {
               // The problem has to be on the page that shows it.
               f.row = index;

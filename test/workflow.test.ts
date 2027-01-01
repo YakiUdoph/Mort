@@ -462,14 +462,17 @@ test('a 401: renewed once and saved, and if Hevy still refuses the page says why
   assert.equal(home.exercises[0]!.sets.length, 4);
 });
 
-test('the routine limit and a missing routine keep Mort\'s explanation and add Hevy\'s', async () => {
+test('a missing routine keeps Mort\'s explanation and adds Hevy\'s; the routine limit says it once, and logs Hevy\'s', async () => {
   const home = await linkUp();
   t.hevy.routines.splice(t.hevy.routines.indexOf(home), 1);
   assert.match((await check()).text, /can’t find your Home routine[^<]*set up again\. Hevy said: “Routine not found”/);
   assert.deepEqual(await said(404), ['Routine not found']);
   await b.submit(await b.get('/link'), /unlink$/);
   t.hevy.opts.freeLimit = 1;
-  assert.match((await create()).text, /reached your routine limit[^<]*Hevy said: “routine-limit-exceeded: Free accounts are limited to 4 routines\.”/);
+  const full = (await create()).text;
+  assert.match(full, /Nothing was saved/);
+  assert.match(full, /Hevy says you’ve reached your routine limit\. Free accounts can keep 4\. Delete one you don’t need in Hevy, then try again\./);
+  assert.doesNotMatch(full, /Hevy said|routine-limit-exceeded/);
   assert.match(String((await said(403))[0]), /^routine-limit-exceeded/);
 });
 
@@ -601,7 +604,6 @@ test('swaps that could not be tracked or copied safely are refused', async () =>
   assert.match((await preview({ row: '1' })).text, /Overhead Press \(Barbell\): an exercise with drop sets or failure sets can’t be swapped yet/);
   main.exercises[1]!.sets = [set(20, 10, { type: 'warmup' })];
   assert.match((await preview({ row: '1' })).text, /there is no working set to copy/);
-  assert.match((await preview({ template: 'PUSHUP' })).text, /doesn’t take a weight/);
   assert.match((await preview({ template: 'nope' })).text, /isn’t in your Hevy exercise list/);
   assert.match((await preview({ weight: 'heavy' })).text, /Enter the weight as a number/);
   assert.equal(t.hevy.writes().length, 0);

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { basis, compare } from '../src/core/compare.ts';
 import type { Choices, LinkRow } from '../src/core/compare.ts';
-import { plannedTarget, updateBody } from '../src/core/payload.ts';
+import { draftTarget, plannedTarget, updateBody } from '../src/core/payload.ts';
 import type { Routine, RoutineExercise, RoutineSet } from '../src/hevy/types.ts';
 
 const s = (weightKg: number | null, reps: number | null = 8, extra: Partial<RoutineSet> = {}): RoutineSet => ({
@@ -180,6 +180,44 @@ test('not swapped, but the weight or reps were changed in the copy: as before', 
   assert.equal(unswapped(even, [...even, s(85)], times(2, s(80))).kind, 'conflict', 'another number of sets');
 });
 
+test('changed by hand in both routines since the last confirmation, then a set added in main: it comes over', () => {
+  const raised = [s(32.5, 10), s(32.5, 10), s(35, 8)];
+  const reps = [s(30, 12), s(30, 12), s(32.5, 10)];
+  const both = [s(35, 6), s(35, 6), s(30, 12)];
+  for (const now of [raised, reps, both, times(3, s(40, 5))]) {
+    for (const added of [[s(37.5, 5)], [s(37.5, 5), s(20, 15)]]) {
+      const main = [...now, ...added];
+      assert.deepEqual(unswapped(uneven, main, now), { kind: 'propose', from: 3, to: main.length, sets: main, fromMain: true });
+      assert.equal(unswapped(uneven, main, now, { r0: 'home' }).kind, 'keep_home');
+    }
+  }
+  assert.match(String(after(change(uneven, uneven, [...reps, s(37.5, 5)], reps))), /Both the reps and the set count changed/, 'not when it is swapped');
+  const drop = s(20, 12, { type: 'dropset' });
+  assert.match(String(after(unswapped([...uneven, drop], [...raised, drop, s(37.5, 5)], [...raised, drop]))), /drop set or a failure set/);
+  const timed = link([[ex('row', uneven), ex('row', uneven)]]).map((r) => ({ ...r, sourceType: 'duration', targetType: 'duration' }));
+  assert.match(String(after(only(ex('row', [...raised, s(37.5, 5)]), ex('row', raised), {}, timed))), /not counted in reps/);
+});
+
+test('changed in one routine only, or not the same way, then a set added in main: as before', () => {
+  const raised = [s(32.5, 10), s(32.5, 10), s(35, 8)];
+  assert.match(String(after(unswapped(uneven, [...raised, s(37.5, 6)]))), NO_WEIGHT, 'weights raised only in main');
+  assert.match(String(after(unswapped(uneven, [...uneven, s(35, 6)], raised))), NO_WEIGHT, 'weights raised only in the copy');
+  assert.match(String(after(unswapped(uneven, [...raised, s(37.5, 6)], [s(32.5, 10), s(32.5, 10), s(37.5, 8)]))), NO_WEIGHT, 'one raised further here');
+  assert.match(String(after(unswapped(uneven, [s(30, 12), s(30, 12), s(32.5, 10), s(35, 6)]))), /Both the reps and the set count changed/, 'reps changed only in main');
+  const even = times(3, s(80));
+  assert.deepEqual(unswapped(even, times(4, s(85)), even), { kind: 'propose', from: 3, to: 4, sets: times(4, s(80)) }, 'raised only in main, one weight');
+  assert.deepEqual(unswapped(even, times(4, s(80)), times(3, s(85))), { kind: 'propose', from: 3, to: 4, sets: times(4, s(85)) }, 'raised only in the copy, one weight');
+});
+
+test('a set removed in the copy while main got one: asks, as before', () => {
+  const now = [...uneven, s(35, 6)];
+  assert.deepEqual(unswapped(uneven, now, uneven.slice(0, 2)), { kind: 'conflict', priorMain: 3, priorHome: 3, main: 4, home: 2, noMain: null });
+  assert.deepEqual(unswapped(times(3, s(80)), times(4, s(80)), times(2, s(80))), { kind: 'conflict', priorMain: 3, priorHome: 3, main: 4, home: 2, noMain: null });
+  // The lifter kept 3 here when main had 4. One more in main is still theirs to decide.
+  const kept = link([[ex('row', now), ex('row', uneven)]]);
+  assert.match(String(after(only(ex('row', [...now, s(37.5, 5)]), ex('row', uneven), {}, kept))), NO_WEIGHT);
+});
+
 test('not swapped, but main\'s earlier sets changed too: as before', () => {
   const even = times(3, s(80));
   assert.deepEqual(unswapped(even, times(4, s(85))), { kind: 'propose', from: 3, to: 4, sets: times(4, s(80)) }, 'the weight here is kept');
@@ -231,6 +269,13 @@ test('drop sets and failure sets always need the lifter when main changes', () =
     assert.equal(change([...was, odd], [...times(3, s(30)), odd], [...was, odd]).kind, 'unchanged');
     assert.equal(change(was, times(3, s(30)), [...was, odd], undefined, { r0: 'home' }).kind, 'keep_home');
   }
+});
+
+test('a weight for an exercise that takes none is refused before anything is sent', () => {
+  const swap = (weightKg: number | null) => draftTarget(routine('main', [bench(3)]), new Map([['barbell', 'weight_reps']]),
+    [{ index: 0, template: { id: 'push-up', title: 'Push Up', type: 'reps_only', equipment: 'none', muscle: 'chest', isCustom: false }, weightKg }]);
+  assert.deepEqual(swap(30), { ok: false, problems: ['Push Up doesn’t take a weight in Hevy. Leave it empty.'] });
+  assert.equal(swap(null).ok, true);
 });
 
 test('the last guard before a write refuses anything but working sets at the end', () => {

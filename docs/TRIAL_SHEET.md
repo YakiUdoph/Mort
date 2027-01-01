@@ -40,6 +40,7 @@ Six exercises, four of them done differently at the second place. The first has 
 | On the review, did they notice that main's warm-ups aren't copied to a swapped exercise? Is that what they want? | |
 | Add a set with other reps to a swapped exercise in main. Is the new set Mort suggests the one they'd do at home? | |
 | Add a heavier set to an exercise they didn't swap. Before they tap Apply, can they say which reps and weight are coming? Is that the set they'd do at the second place? | |
+| Raise the weights of that exercise by hand in both routines, then add a set in main. Mort offers the new set as it is in main. Is that what they'd want? | |
 | Change the weight of one set of a swapped exercise in the copy, then add a set in main. Mort stops and says why. Do they know what to do? | |
 | After saving on a phone: do they see their exercise, and the line about refreshing Hevy? | |
 

@@ -87,13 +87,13 @@ function match(side: 'main' | 'home', rows: { rowId: string; was: RoutineExercis
 const withoutWarmups = (e: RoutineExercise) => e.sets.filter((s) => s.type !== 'warmup');
 
 /**
- * The sets main got at the end, when they can come over as they are. That takes an exercise that isn't
- * swapped, a copy that still has the sets main had, and no change to those sets in main.
+ * The sets main got at the end, when they can come over as they are. The exercise isn't swapped, the copy has as
+ * many sets as main had, and those are the sets main starts with now. Earlier sets may have changed since the last
+ * confirmation, as long as both sides changed the same way. So the copy always ends up with exactly main's sets.
  */
 function newInMain(row: LinkRow, main: RoutineExercise, home: RoutineExercise): RoutineSet[] {
-  const [was, now] = [working(row.source), working(main)];
-  const clear = !row.swapped && sameSets(working(home), was) && sameSets(now.slice(0, was.length), was);
-  return clear ? now.slice(was.length) : [];
+  const [had, now, own] = [working(row.source).length, working(main), working(home)];
+  return !row.swapped && sameSets(own, now.slice(0, had)) ? now.slice(had) : [];
 }
 
 function compareRow(row: LinkRow, main: RoutineExercise, home: RoutineExercise, choice?: Choice): Outcome {
@@ -114,6 +114,9 @@ function compareRow(row: LinkRow, main: RoutineExercise, home: RoutineExercise, 
   if (sides.some((e) => specials(e).length > 0)) {
     return manual('This exercise changed in main, and it has a drop set or a failure set. Mort leaves those to you.');
   }
+  const added = newInMain(row, main, home);
+  if (added.length > 0) return choice === 'home' ? { kind: 'keep_home' } : { kind: 'propose', from: h1, to: m1, sets: [...home.sets, ...added], fromMain: true };
+
   if (m0 === m1) return manual('The reps changed in your main routine. Mort only copies set counts.');
   if (m1 === 0) return manual('Your main routine has no working sets left for this exercise.');
   // Only a change at the end is clear. Anything else means the reps of an earlier set changed too.
@@ -128,9 +131,6 @@ function compareRow(row: LinkRow, main: RoutineExercise, home: RoutineExercise, 
   if (m1 < h1 && oneWeight(working(home)) === undefined && was.slice(0, both).some((s, i) => !sameWeight(s.weightKg, now[i]!.weightKg))) {
     return manual('The weights changed in your main routine too, so Mort can’t tell which set to remove here.');
   }
-
-  const added = newInMain(row, main, home);
-  if (added.length > 0) return choice === 'home' ? { kind: 'keep_home' } : { kind: 'propose', from: h1, to: m1, sets: [...home.sets, ...added], fromMain: true };
 
   const sets = resize(home, now);
   const propose = (): Outcome => (typeof sets === 'string' ? manual(sets) : { kind: 'propose', from: h1, to: m1, sets });
