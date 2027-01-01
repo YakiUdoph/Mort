@@ -29,6 +29,7 @@ const linkUp = async () => {
   t.hevy.calls.length = 0;
   return t.hevy.routines.find((r) => r.title === 'Push (Home)')!;
 };
+const opUrl = (page: Page) => /action="(\/op\/[\w-]+)\/apply"/.exec(page.text)![1]!;
 /** What the lifter reads, without markup. */
 const plain = (text: string) => text.replace(/<[^>]+>/g, '');
 const check = async () => b.submit(await b.get('/link'), /^\/link\/check$/);
@@ -219,6 +220,45 @@ test('a home-only edit that ends at the same count as main is up to date', async
   assert.match(plain(same), /stays at 5 sets\. Main has 5\./);
 });
 
+/** Holds Hevy's answer to the next write until `release` is called. */
+const holdWrite = () => {
+  const reached = Promise.withResolvers<void>();
+  const answer = Promise.withResolvers<void>();
+  t.hevy.duringWrite = () => {
+    reached.resolve();
+    return answer.promise;
+  };
+  return { reached: reached.promise, release: answer.resolve };
+};
+const soon = async (ready: () => boolean | Promise<boolean>) => {
+  for (const until = Date.now() + 5000; Date.now() < until;) {
+    if (await ready()) return true;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  return false;
+};
+
+for (const moment of ['while Mort is still reading', 'during the write'] as const) {
+  test(`the tab closes in the middle of Apply, ${moment}: the change is finished and checked, and sent once`, async () => {
+    const home = await linkUp();
+    addSet(main);
+    const review = await check();
+    const held = holdWrite();
+    t.hevy.calls.length = 0;
+    const closeTab = b.tap(review, /apply$/);
+    if (moment === 'during the write') await held.reached;
+    else await soon(() => t.hevy.calls.length > 0);
+    closeTab();
+    await new Promise((r) => setTimeout(r, 300));
+    held.release();
+    // Opening the page only shows what Mort stored. It doesn't ask Hevy, so the closed tab's request did the rest.
+    assert.ok(await soon(async () => /Saved and checked/.test((await b.get(opUrl(review))).text)));
+    assert.equal(t.hevy.writes().length, 1);
+    assert.equal(home.exercises[0]!.sets.length, 4);
+    assert.match((await check()).text, /is up to date/);
+  });
+}
+
 test('double tap on create makes one copy', async () => {
   await b.connect();
   const review = await preview();
@@ -265,6 +305,50 @@ test('lost PUT answer: settled by reading, never sent twice', async () => {
   assert.match(settled.text, /Saved and checked/);
   assert.equal(t.hevy.writes().length, 1);
   assert.equal(home.exercises[0]!.sets.length, 4);
+});
+
+test('a redirected write is never followed: its outcome is unknown, then settled by reading', async () => {
+  const home = await linkUp();
+  for (const status of [301, 302, 303, 307, 308]) {
+    addSet(main);
+    const before = t.hevy.writes().length;
+    t.hevy.faults.push({ method: 'PUT', fault: { status, body: () => ({}) } });
+    const lost = await b.submit(await check(), /apply$/);
+    assert.match(lost.text, /Checking Hevy/, String(status));
+    assert.doesNotMatch(lost.text, /Saved and checked|Nothing was saved/);
+    assert.equal(t.hevy.writes().length, before + 1, 'not sent to the new address');
+    assert.match((await b.submit(lost, /check$/)).text, /Nothing was saved/);
+    assert.equal(home.exercises[0]!.sets.length, 3);
+    assert.equal((await t.evidence()).entries.filter((e) => e.method === 'PUT').at(-1)!.status, status);
+    t.hevy.edit(main, (r) => { r.exercises[0]!.sets.pop(); });
+  }
+});
+
+test('a redirected create is never sent again, and a redirected read is a failure', async () => {
+  await b.connect();
+  t.hevy.faults.push({ method: 'POST', fault: { status: 307, body: () => ({}) } });
+  assert.match((await create()).text, /Checking Hevy/);
+  assert.equal(t.hevy.writes().length, 1);
+  const other = new Browser(t.cfg.baseUrl);
+  await other.connect();
+  t.hevy.faults.push(...Array(2).fill({ method: 'GET', fault: { status: 302, body: () => ({}) } }));
+  const page = await other.get(`/setup/${main.id}`);
+  assert.equal(page.status, 502);
+  assert.match(page.text, /Mort couldn&#39;t reach Hevy/);
+});
+
+test('the success page names what was checked, and says the routine note wasn\'t', async () => {
+  await b.connect();
+  const created = plain((await create()).text);
+  addSet(main);
+  const updated = plain((await b.submit(await check(), /apply$/)).text);
+  const rest = 'exercises and their order, supersets, sets, reps, weights, rest times and exercise notes.';
+  assert.ok(created.includes(`these match what you approved: its name, ${rest}`), 'Hevy picks the folder of a new copy, so it isn\'t claimed');
+  assert.ok(updated.includes(`these match what you approved: its name, folder, ${rest}`));
+  for (const page of [created, updated]) {
+    assert.match(page, /Mort can't see a note on the whole routine, so it didn't check that\./);
+    assert.doesNotMatch(page, /everything matches/);
+  }
 });
 
 test('PUT that never arrived is reported as not saved', async () => {
@@ -324,7 +408,7 @@ test('free account limit, 429 and 400 are told apart and save nothing', async ()
 
 const refuse = (error: string | ((token: string) => string), status = 400) =>
   ({ status, body: (token: string) => ({ error: typeof error === 'string' ? error : error(token) }) });
-const said = (status = 400) => t.evidence().entries.filter((e) => e.event === 'request' && e.status === status).map((e) => e.said);
+const said = async (status = 400) => (await t.evidence()).entries.filter((e) => e.event === 'request' && e.status === status).map((e) => e.said);
 
 test('a 400 on create or update: Hevy\'s own words are on the result page and in the evidence log', async () => {
   await b.connect();
@@ -339,7 +423,7 @@ test('a 400 on create or update: Hevy\'s own words are on the result page and in
   assert.match(updated.text, /Nothing was saved/);
   assert.match(updated.text, /Hevy said: “Too many sets”/);
   assert.match((await b.get(updated.url)).text, /Too many sets/, 'still there after a refresh');
-  assert.deepEqual(said(), ['routine.exercises[0].rest_seconds must be an integer', 'Too many sets']);
+  assert.deepEqual(await said(), ['routine.exercises[0].rest_seconds must be an integer', 'Too many sets']);
 });
 
 for (const [status, outcome] of [
@@ -352,7 +436,7 @@ for (const [status, outcome] of [
     const done = await b.submit(await check(), /apply$/);
     assert.match(done.text, outcome);
     assert.match(done.text, new RegExp(`Hevy said: “Reason ${status}”`));
-    assert.deepEqual(said(status), [`Reason ${status}`]);
+    assert.deepEqual(await said(status), [`Reason ${status}`]);
     assert.equal(t.hevy.writes().length, 1);
   });
 }
@@ -362,7 +446,7 @@ test('a 401: renewed once and saved, and if Hevy still refuses the page says why
   addSet(main);
   t.hevy.faults.push({ method: 'PUT', fault: refuse('Token expired', 401) });
   assert.match((await b.submit(await check(), /apply$/)).text, /Saved and checked/);
-  assert.deepEqual(said(401), ['Token expired']);
+  assert.deepEqual(await said(401), ['Token expired']);
   addSet(main);
   const review = await check();
   t.hevy.faults.push(...['Token expired', 'App suspended'].map((m) => ({ method: 'PUT', fault: refuse(m, 401) })));
@@ -376,11 +460,11 @@ test('the routine limit and a missing routine keep Mort\'s explanation and add H
   const home = await linkUp();
   t.hevy.routines.splice(t.hevy.routines.indexOf(home), 1);
   assert.match((await check()).text, /can&#39;t find your Home routine[^<]*set up again\. Hevy said: “Routine not found”/);
-  assert.deepEqual(said(404), ['Routine not found']);
+  assert.deepEqual(await said(404), ['Routine not found']);
   await b.submit(await b.get('/link'), /unlink$/);
   t.hevy.opts.freeLimit = 1;
   assert.match((await create()).text, /reached your routine limit[^<]*Hevy said: “routine-limit-exceeded: Free accounts are limited to 4 routines\.”/);
-  assert.match(String(said(403)[0]), /^routine-limit-exceeded/);
+  assert.match(String((await said(403))[0]), /^routine-limit-exceeded/);
 });
 
 test('a refused read that names the routine: shown to the lifter, kept out of the log', async () => {
@@ -388,12 +472,12 @@ test('a refused read that names the routine: shown to the lifter, kept out of th
   const text = 'No access to Home, Bench Press (Dumbbell) at 12 kg or Pause on the chest';
   t.hevy.faults.push({ method: 'GET', fault: refuse(text, 403) });
   assert.match((await check()).text, /Hevy said: “No access to Home, Bench Press \(Dumbbell\) at 12 kg/);
-  assert.equal(said(403).at(-1), '[removed] access to [removed]) at [removed] kg or [removed]');
+  assert.equal((await said(403)).at(-1), '[removed] access to [removed]) at [removed] kg or [removed]');
   addSet(main);
   const review = await check();
   t.hevy.duringWrite = () => t.hevy.faults.push({ method: 'GET', fault: refuse('Push (Home) is locked, Bench Press (Dumbbell) too', 403) });
   assert.match((await b.submit(review, /apply$/)).text, /couldn&#39;t read it back yet\. Hevy said: “Push \(Home\) is locked/);
-  assert.equal(said(403).at(-1), '[removed]) is locked, [removed]) too');
+  assert.equal((await said(403)).at(-1), '[removed]) is locked, [removed]) too');
 });
 
 test('a refused read while creating the copy is kept out of the log too', async () => {
@@ -401,11 +485,11 @@ test('a refused read while creating the copy is kept out of the log too', async 
   const review = await preview();
   t.hevy.faults.push({ method: 'GET', fault: refuse('Push has Bench Press (Barbell), denied', 403) });
   assert.match((await b.submit(review, /apply$/)).text, /Hevy said: “Push has Bench Press/);
-  assert.equal(said(403).at(-1), '[removed] has [removed]), denied');
+  assert.equal((await said(403)).at(-1), '[removed] has [removed]), denied');
   const again = await preview();
   t.hevy.duringWrite = () => t.hevy.faults.push({ method: 'GET', fault: refuse('Push (Home) has Bench Press (Dumbbell), denied', 403) });
   assert.match((await b.submit(again, /apply$/)).text, /couldn&#39;t read it back yet\. Hevy said: “Push \(Home\)/);
-  assert.equal(said(403).at(-1), '[removed]) has [removed]), denied');
+  assert.equal((await said(403)).at(-1), '[removed]) has [removed]), denied');
 });
 
 test('a 400 while reading back: the page says why, without claiming nothing was saved', async () => {
@@ -431,11 +515,11 @@ test('a 400 that repeats a token, note, title or weight: none of it reaches the 
   const done = await b.submit(await check(), /apply$/);
   assert.match(done.text, /Bearer \[removed\]: &lt;b&gt;Push \(Home\)&lt;\/b&gt;/, 'escaped, and the token is gone from the page too');
   assert.match(done.text, /Neutral grip/, 'the lifter can see their own note');
-  const [line] = said();
+  const [line] = await said();
   assert.match(String(line), /pinned_notes\[0\]\.content/);
   assert.match(String(line), /kg is invalid$/);
   assert.doesNotMatch(String(line), /push|home|neutral|grip|bench|dumbbell|\b12\b/i);
-  const { raw } = t.evidence();
+  const { raw } = await t.evidence();
   for (const token of t.hevy.issued()) assert.ok(!raw.includes(token) && !done.text.includes(token));
   assert.doesNotMatch(raw, /Neutral|Bench Press|Pause on the chest/);
 });
@@ -445,7 +529,7 @@ test('a long 400 is cut to 200 characters on the page and in the log', async () 
   t.hevy.faults.push({ method: 'POST', fault: refuse('bad '.repeat(500)) });
   const shown = /Hevy said: “([^”]*)”/.exec((await create()).text)![1]!;
   assert.equal(shown.length, 200);
-  assert.equal(String(said()[0]).length, 200);
+  assert.equal(String((await said())[0]).length, 200);
 });
 
 test('a routine that can\'t be read is listed as unavailable with the reason, and the others still work', async () => {

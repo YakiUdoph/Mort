@@ -4,12 +4,15 @@
   "private": true,
   "description": "Keep a second-gym Hevy routine current when the main routine changes.",
   "type": "module",
-  "engines": { "node": ">=26" },
+  "engines": {
+    "node": ">=26"
+  },
   "scripts": {
     "setup:env": "node tools/setup-env.ts",
     "dev": "node --env-file=.env src/server.ts",
     "dev:fixture": "node tools/dev-fixture.ts",
     "test": "node --test \"test/*.test.ts\"",
+    "test:hosted": "node --test \"test/hosted/*.test.ts\"",
     "typecheck": "tsc --noEmit",
     "check:contract": "node tools/check-contract.ts",
     "check:private": "node tools/check-private.ts",
@@ -17,6 +20,12 @@
   },
   "devDependencies": {
     "@types/node": "^26.0.0",
-    "typescript": "^7.0.0"
+    "typescript": "^7.0.0",
+    "wrangler": "4.177.0"
+  },
+  "overrides": {
+    "miniflare": {
+      "ws": "8.23.4"
+    }
   }
 }

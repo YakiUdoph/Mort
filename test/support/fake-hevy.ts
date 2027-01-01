@@ -39,8 +39,8 @@ export async function startFakeHevy(port = 0) {
   const refresh = new Map<string, string>();
   const faults: { method: string; fault: Fault }[] = [];
   const calls: { method: string; path: string; body: unknown }[] = [];
-  const opts = { freeLimit: 4, expiresIn: 3600, extraRoutineField: false, putClearsHiddenNotes: true, user: 'user-a', tamperNextWrite: false };
-  const hooks: { onEdit: (() => void) | null; duringWrite: (() => void) | null; refuseToken: ((form: URLSearchParams) => { status: number; body: unknown }) | null } =
+  const opts = { freeLimit: 4, expiresIn: 3600, extraRoutineField: false, putClearsHiddenNotes: true, user: 'user-a', tamperNextWrite: false, clientSecret: 'fixture-secret' };
+  const hooks: { onEdit: (() => void) | null; duringWrite: (() => unknown) | null; refuseToken: ((form: URLSearchParams) => { status: number; body: unknown }) | null } =
     { onEdit: null, duringWrite: null, refuseToken: null };
   let clock = Date.parse('2026-12-30T08:00:00Z');
   const tick = () => new Date((clock += 1000)).toISOString();
@@ -96,7 +96,8 @@ export async function startFakeHevy(port = 0) {
     for await (const c of req as AsyncIterable<Buffer>) chunks.push(c);
     const text = Buffer.concat(chunks).toString();
     const json = (status: number, body?: unknown) => {
-      res.writeHead(status, { 'content-type': 'application/json' });
+      // A redirect back here, so a client that follows one shows up as a second request.
+      res.writeHead(status, { 'content-type': 'application/json', ...(status >= 300 && status < 400 ? { location: req.url } : {}) });
       res.end(body === undefined ? '' : JSON.stringify(body));
     };
 
@@ -122,7 +123,7 @@ export async function startFakeHevy(port = 0) {
       const f = new URLSearchParams(text);
       const refusal = hooks.refuseToken?.(f);
       if (refusal) return json(refusal.status, refusal.body);
-      if (f.get('client_id') !== 'fixture-client' || f.get('client_secret') !== 'fixture-secret') return json(401, { error: 'invalid_client' });
+      if (f.get('client_id') !== 'fixture-client' || f.get('client_secret') !== opts.clientSecret) return json(401, { error: 'invalid_client' });
       const isCode = f.get('grant_type') === 'authorization_code';
       const from = isCode ? codes : refresh;
       const key = f.get(isCode ? 'code' : 'refresh_token') ?? '';
@@ -145,10 +146,10 @@ export async function startFakeHevy(port = 0) {
     if (fault === 'drop-before') return void req.socket.destroy();
     if (typeof fault === 'object' && fault) return json(fault.status, fault.body(req.headers.authorization!.replace('Bearer ', '')));
     if (fault?.startsWith('status:')) return json(Number(fault.slice(7)));
-    const reply = (status: number, r: FakeRoutine) => {
+    const reply = async (status: number, r: FakeRoutine) => {
       const during = hooks.duringWrite;
       hooks.duringWrite = null;
-      during?.();
+      await during?.();
       if (opts.tamperNextWrite) {
         opts.tamperNextWrite = false;
         r.exercises[0]!.sets[0]!.weight_kg = 999;
@@ -200,7 +201,7 @@ export async function startFakeHevy(port = 0) {
     url: `http://localhost:${(server.address() as AddressInfo).port}`,
     opts, routines, faults, calls,
     /** Runs once, after the next write is stored and before its answer is sent. */
-    set duringWrite(fn: () => void) {
+    set duringWrite(fn: () => unknown) {
       hooks.duringWrite = fn;
     },
     /** Answers every token request with a refusal built from the form it received. */

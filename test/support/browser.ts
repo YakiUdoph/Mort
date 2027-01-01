@@ -1,14 +1,16 @@
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
-import { createServer } from 'node:http';
+import { createServer, request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createApp } from '../../src/app.ts';
+import { after } from 'node:test';
 import type { Config } from '../../src/config.ts';
+import { createNodeApp } from '../../src/node.ts';
 import { startFakeHevy, startOldHost } from './fake-hevy.ts';
+import type { Wrangler } from './wrangler.ts';
 
-async function freePort(): Promise<number> {
+export async function freePort(): Promise<number> {
   const s = createServer();
   await new Promise<void>((r) => s.listen(0, 'localhost', r));
   const { port } = s.address() as AddressInfo;
@@ -19,7 +21,7 @@ async function freePort(): Promise<number> {
 export function fixtureConfig(port: number, hevyUrl: string, signInUrl = hevyUrl): Config {
   const baseUrl = `http://localhost:${port}`;
   return {
-    baseUrl, port, dbPath: ':memory:', sessionSecret: randomBytes(32), storageKey: randomBytes(32), evidenceDir: null, apiBaseUrl: hevyUrl, fixture: true,
+    baseUrl, port, dbPath: ':memory:', sessionSecret: randomBytes(32), storageKey: randomBytes(32), evidenceDir: null, apiBaseUrl: hevyUrl, fixture: true, hosted: false,
     oauth: {
       clientId: 'fixture-client', clientSecret: 'fixture-secret', redirectUri: `${baseUrl}/auth/hevy/callback`,
       authorizeUrl: `${signInUrl}/oauth/authorize`, tokenUrl: `${hevyUrl}/api/token`,
@@ -27,28 +29,76 @@ export function fixtureConfig(port: number, hevyUrl: string, signInUrl = hevyUrl
   };
 }
 
+interface Running { evidence(): Promise<string>; stop(): Promise<void> }
+
+async function onNode(cfg: Config): Promise<Running> {
+  const evidenceDir = mkdtempSync(join(tmpdir(), 'mort-evidence-'));
+  const app = createNodeApp({ ...cfg, evidenceDir }, () => {});
+  await new Promise<void>((r) => app.server.listen(cfg.port, 'localhost', r));
+  return {
+    evidence: async () => readdirSync(evidenceDir).map((f) => readFileSync(join(evidenceDir, f), 'utf8')).join(''),
+    async stop() {
+      await app.close();
+      rmSync(evidenceDir, { recursive: true });
+    },
+  };
+}
+
+let wrangler: { dev: Wrangler; secrets: Config } | null = null;
+
+/** Sends every later `startApp` in this process to one `wrangler dev`. */
+export async function useWrangler() {
+  const { startWrangler } = await import('./wrangler.ts');
+  const persistTo = mkdtempSync(join(tmpdir(), 'mort-state-'));
+  const secrets = fixtureConfig(0, '');
+  const dev = await startWrangler({ main: 'test/hosted/fixture-worker.ts', persistTo, secrets: secretsOf(secrets) });
+  wrangler = { dev, secrets };
+  after(async () => {
+    await dev.kill();
+    rmSync(persistTo, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+  });
+}
+
+export const secretsOf = (cfg: Config) => ({
+  HEVY_CLIENT_ID: cfg.oauth.clientId, HEVY_CLIENT_SECRET: cfg.oauth.clientSecret,
+  MORT_SESSION_SECRET: cfg.sessionSecret.toString('base64'), MORT_STORAGE_KEY: cfg.storageKey.toString('base64'),
+});
+
+/** Gives Mort under `wrangler dev` its own object and simulated Hevy, and reads what it logs. */
+export async function onWrangler(dev: Wrangler, cfg: Config, object: string = randomUUID()): Promise<Running> {
+  const fixture = (path: string, q: Record<string, string>) => fetch(`${dev.url}/fixture/${path}?${new URLSearchParams(q)}`);
+  const from = dev.output().length;
+  await fixture('use', { object, hevy: cfg.apiBaseUrl, signIn: new URL(cfg.oauth.authorizeUrl).origin });
+  return {
+    async evidence() {
+      // Output arrives a little later than answers do, so wait for a line printed now.
+      const text = `mark-${randomUUID()}`;
+      await fixture('mark', { text });
+      while (!dev.output().includes(text)) await new Promise((r) => setTimeout(r, 20));
+      return dev.output().slice(from).split('\n').filter((l) => !l.startsWith('mark-')).join('\n');
+    },
+    async stop() {},
+  };
+}
+
 export async function startApp(dbPath = ':memory:') {
   const hevy = await startFakeHevy();
   // Every test signs in through a redirecting host, because the real Hevy has one.
   const oldHost = await startOldHost(hevy.url);
-  const port = await freePort();
-  const evidenceDir = mkdtempSync(join(tmpdir(), 'mort-evidence-'));
-  const cfg = { ...fixtureConfig(port, hevy.url, oldHost.url), evidenceDir, dbPath };
-  const logs: string[] = [];
-  const app = createApp(cfg, (l) => logs.push(l));
-  await new Promise<void>((r) => app.server.listen(port, 'localhost', r));
+  const cfg = { ...fixtureConfig(wrangler?.dev.port ?? await freePort(), hevy.url, oldHost.url), dbPath };
+  if (wrangler) Object.assign(cfg, { sessionSecret: wrangler.secrets.sessionSecret, storageKey: wrangler.secrets.storageKey, hosted: true });
+  const app = wrangler ? await onWrangler(wrangler.dev, cfg) : await onNode(cfg);
   return {
-    hevy, app, cfg, logs,
-    /** The evidence log as written to disk, raw and as entries. */
-    evidence() {
-      const raw = readdirSync(evidenceDir).map((f) => readFileSync(join(evidenceDir, f), 'utf8')).join('');
-      return { raw, entries: raw.split('\n').filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>) };
+    hevy, cfg,
+    /** What Mort logged: the file on Node, the console on Cloudflare. Raw and as entries. */
+    async evidence() {
+      const raw = await app.evidence();
+      return { raw, entries: raw.split('\n').filter((l) => l.startsWith('{"at"')).map((l) => JSON.parse(l) as Record<string, unknown>) };
     },
     async close() {
-      await app.close();
+      await app.stop();
       await oldHost.close();
       await hevy.close();
-      rmSync(evidenceDir, { recursive: true });
     },
   };
 }
@@ -91,14 +141,30 @@ export class Browser {
     return this.#follow(res, path);
   }
 
-  /** Submits the form whose action matches, with its hidden fields, as the page would. */
-  async submit(page: Page, action: RegExp, fields: Record<string, string> = {}) {
+  /** The form whose action matches, with its hidden fields. */
+  #form(page: Page, action: RegExp) {
     for (const [, target, inner] of page.text.matchAll(/<form[^>]*method="post"[^>]*action="([^"]+)"[^>]*>([\s\S]*?)<\/form>/g)) {
       if (!action.test(target!)) continue;
       const hidden = Object.fromEntries([...inner!.matchAll(/type="hidden" name="([^"]+)" value="([^"]*)"/g)].map((m) => [m[1]!, m[2]!]));
-      return this.post(target!, { ...hidden, ...fields });
+      return { target: target!, hidden };
     }
     throw new Error(`No form for ${action} on ${page.url}:\n${page.text}`);
+  }
+
+  async submit(page: Page, action: RegExp, fields: Record<string, string> = {}) {
+    const { target, hidden } = this.#form(page, action);
+    return this.post(target, { ...hidden, ...fields });
+  }
+
+  /** Taps the button and returns a way to close the tab before the answer arrives. */
+  tap(page: Page, action: RegExp): () => void {
+    const { target, hidden } = this.#form(page, action);
+    const req = request(new URL(target, this.base), {
+      method: 'POST', headers: { cookie: this.cookie, origin: this.base, 'content-type': 'application/x-www-form-urlencoded' },
+    });
+    req.on('error', () => {});
+    req.end(new URLSearchParams(hidden).toString());
+    return () => void req.destroy();
   }
 
   async connect(pick: 'allow' | 'deny' = 'allow') {

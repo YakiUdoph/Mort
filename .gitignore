@@ -8,6 +8,10 @@
 node_modules/
 .next/
 
+# Cloudflare's local state and secrets
+.wrangler/
+.dev.vars*
+
 # Local data
 /data/
 *.tsbuildinfo

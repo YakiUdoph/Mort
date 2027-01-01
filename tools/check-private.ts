@@ -14,7 +14,7 @@ try {
 }
 
 const problems: string[] = [];
-const forbidden = /^(private\/|data\/|\.env$|\.env\.(?!example$)|.*\.(sqlite|db)(-|$))/;
+const forbidden = /^(private\/|data\/|\.wrangler\/|\.dev\.vars|\.env$|\.env\.(?!example$)|.*\.(sqlite|db)(-|$))/;
 for (const f of new Set([...files, ...history])) if (forbidden.test(f)) problems.push(`${f} must not be in Git`);
 
 const needles: { label: string; text: string }[] = [];

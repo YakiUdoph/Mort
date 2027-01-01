@@ -11,9 +11,9 @@
 import { loadConfig } from '../src/config.ts';
 import { diffRoutine } from '../src/core/content.ts';
 import { updateBody } from '../src/core/payload.ts';
-import { recordExchange, recorder } from '../src/evidence.ts';
+import { recordExchange } from '../src/evidence.ts';
 import { HevyClient } from '../src/hevy/client.ts';
-import { Store } from '../src/store.ts';
+import { fileRecorder, openStore } from '../src/node.ts';
 import { Tokens } from '../src/tokens.ts';
 
 const [mode, title] = process.argv.slice(2);
@@ -22,12 +22,12 @@ if ((mode !== 'set' && mode !== 'omit') || !title) {
   process.exit(1);
 }
 const cfg = loadConfig(process.env);
-const store = new Store(cfg.dbPath, cfg.storageKey, cfg.sessionSecret);
+const store = openStore(cfg.dbPath, cfg.storageKey, cfg.sessionSecret);
 try {
   const owner = store.onlyOwner();
   const link = owner && store.link(owner);
   if (!owner || !link) throw new Error('Connect one account and create the linked copy first.');
-  const record = recorder(cfg.evidenceDir, false);
+  const record = fileRecorder(cfg.evidenceDir, false);
   const client = new HevyClient(new Tokens(store, cfg.oauth, record).for(owner), { baseUrl: cfg.apiBaseUrl, onExchange: recordExchange(record) });
   const before = await client.getRoutine(link.targetId);
   if (before.title !== title) throw new Error('That name is not the linked copy. Nothing was sent.');

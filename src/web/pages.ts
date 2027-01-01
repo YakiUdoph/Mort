@@ -28,7 +28,7 @@ export interface Chrome {
 
 export const page = (c: Chrome, title: string, body: Html): string =>
   '<!doctype html>' +
-  html`<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  html`<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow">
 <title>${title} · Mort</title><link rel="stylesheet" href="/style.css"></head><body>
 ${c.fixture && html`<div class="fixture" role="note">FIXTURE. Simulated Hevy data. Nothing here touches a real account.</div>`}
 <main><p class="soft"><a href="/">Mort</a>${c.username && html` · connected as ${c.username}`}</p>${body}</main></body></html>`.value;
@@ -49,14 +49,18 @@ function describe(e: RoutineExercise): string {
   return `${e.sets.length} sets, not all the same`;
 }
 
-export const connect = (problem: string | null): Html => html`
+export const connect = (hosted: boolean, problem: string | null): Html => html`
 <h1>Keep your second gym routine up to date.</h1>
 ${problem && html`<div class="card note" role="alert"><strong>Not connected.</strong> ${problem}</div>`}
 <p>Mort pairs your main Hevy routine with a copy for another gym. When you change the number of sets in the main one, Mort shows you the matching change and saves it only after you approve.</p>
 <h2>What Hevy will ask you to allow</h2>
 <ul><li>Read, create and edit routines and routine folders. Mort only creates one copy and edits that copy.</li>
 <li>Read exercises and pinned notes, so you can pick a replacement.</li></ul>
-<p class="soft">Hevy also shares your username and profile picture. Mort keeps your username, the connection and the two linked routines, encrypted. Nothing goes to anyone else. Disconnecting deletes all of it.</p>
+<p class="soft">Hevy also shares your username and profile picture. Mort keeps your username, the connection and the two linked routines, encrypted.${hosted
+    ? html` Mort runs on Cloudflare, which stores this for Mort. Nothing goes to anyone else.</p>
+<p class="soft">Disconnecting deletes all of it from Mort at once. Cloudflare can still restore deleted data for up to 30 days. It stays encrypted.</p>
+<p class="soft">Mort also keeps a technical log on Cloudflare for 7 days: what it asked Hevy, whether that worked, and things like the number of sets. It removes your sign-in details and your routines' names, weights and notes.`
+    : ' Nothing goes to anyone else. Disconnecting deletes all of it.'}</p>
 <p><a class="button" href="/auth/hevy/start">Connect Hevy</a></p>
 <p class="soft">Mort is an independent companion for Hevy, not run by Hevy.</p>`;
 
@@ -171,6 +175,12 @@ ${k.operationId && html`<p>${writes ? `This edits “${k.home.title}” and noth
 <p><a href="/link">Back</a></p>`;
 }
 
+/** Names what `diffRoutine` compares, and nothing else. */
+const checkedList = (kind: Operation['change']['kind']): Html => html`
+<p>Mort read the routine back from Hevy, and these match what you approved: its name, ${kind === 'update' && 'folder, '}exercises and their order, supersets, sets, reps, weights, rest times and exercise notes.</p>
+<p>Mort can't see a note on the whole routine, so it didn't check that.</p>
+<p>In Hevy, open the Workout tab to find the routine.</p>`;
+
 export const result = (c: Chrome, op: Operation, link: Link | null, candidates: Routine[], unreadable: UnreadableRoutine[] = []): Html => {
   const name = op.change.kind === 'create' ? op.change.title : (link?.gymName ?? 'second gym') + ' routine';
   const why = list(op.detail);
@@ -178,7 +188,7 @@ export const result = (c: Chrome, op: Operation, link: Link | null, candidates: 
   switch (op.status) {
     case 'verified':
       return html`<h1 role="status">${wrote ? `Saved and checked: ${name}` : 'Confirmed'}</h1>
-<p>${wrote ? 'Mort read it back from Hevy and everything matches. In Hevy, open the Workout tab to find it.' : 'Nothing was changed in Hevy.'}</p>
+${wrote ? checkedList(op.change.kind) : html`<p>Nothing was changed in Hevy.</p>`}
 ${wrote && html`<p>Refresh Hevy before you edit this routine there. A page that was already open can overwrite this change.</p>`}
 <p><a class="button" href="/link">Done</a></p>`;
     case 'stale':

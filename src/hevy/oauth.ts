@@ -1,4 +1,4 @@
-import { HevyError } from './client.ts';
+import { HevyError, isRedirect } from './client.ts';
 import { forPage } from './said.ts';
 
 export interface OAuthConfig {
@@ -36,7 +36,7 @@ async function tokenRequest(cfg: OAuthConfig, params: Record<string, string>): P
       method: 'POST',
       body: new URLSearchParams({ ...params, client_id: cfg.clientId, client_secret: cfg.clientSecret }),
       headers: { accept: 'application/json' },
-      redirect: 'error',
+      redirect: 'manual',
       signal: AbortSignal.timeout(15_000),
     });
   } catch {
@@ -44,6 +44,7 @@ async function tokenRequest(cfg: OAuthConfig, params: Record<string, string>): P
     throw new HevyError('network', null, true);
   }
   const text = await res.text().catch(() => '');
+  if (isRedirect(res)) throw new HevyError('network', res.status, true);
   let json: unknown = null;
   try {
     json = JSON.parse(text);

@@ -11,6 +11,8 @@ export interface Config {
   oauth: OAuthConfig;
   /** Set only by the fixture launcher and tests. Shows a banner on every page. */
   fixture: boolean;
+  /** True on Cloudflare. Changes what the page says about where data is kept. */
+  hosted: boolean;
 }
 
 export const HEVY = {
@@ -19,7 +21,7 @@ export const HEVY = {
   token: 'https://hevy.com/api/token',
 };
 
-export function loadConfig(env: NodeJS.ProcessEnv): Config {
+export function loadConfig(env: Record<string, string | undefined>): Config {
   const missing: string[] = [];
   const need = (name: string) => {
     const v = env[name]?.trim();
@@ -34,7 +36,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     session: need('MORT_SESSION_SECRET'),
     storage: need('MORT_STORAGE_KEY'),
   };
-  if (missing.length) throw new Error(`Missing in .env: ${missing.join(', ')}. See "Run it" in README.md.`);
+  if (missing.length) throw new Error(`Missing settings: ${missing.join(', ')}. See "Run it" in README.md.`);
 
   const key = (name: string, v: string) => {
     const b = Buffer.from(v, 'base64');
@@ -65,5 +67,6 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
       tokenUrl: HEVY.token,
     },
     fixture: false,
+    hosted: false,
   };
 }

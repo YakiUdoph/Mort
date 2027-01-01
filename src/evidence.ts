@@ -1,5 +1,3 @@
-import { appendFileSync, mkdirSync } from 'node:fs';
-import { join } from 'node:path';
 import { HevyError } from './hevy/client.ts';
 import type { Exchange } from './hevy/client.ts';
 
@@ -16,13 +14,8 @@ export function shape(v: unknown): unknown {
 
 export type Recorder = (event: string, data: Record<string, unknown>) => void;
 
-export function recorder(dir: string | null, fixture: boolean): Recorder {
-  if (!dir) return () => {};
-  mkdirSync(dir, { recursive: true });
-  const file = join(dir, `${fixture ? 'fixture' : 'live'}-${new Date().toISOString().slice(0, 10)}.jsonl`);
-  return (event, data) =>
-    appendFileSync(file, `${JSON.stringify({ at: new Date().toISOString(), source: fixture ? 'FIXTURE' : 'hevy', event, ...data })}\n`);
-}
+export const recorder = (fixture: boolean, write: (line: string) => void): Recorder => (event, data) =>
+  write(JSON.stringify({ at: new Date().toISOString(), source: fixture ? 'FIXTURE' : 'hevy', event, ...data }));
 
 /** Why a sign-in or renewal failed. Those answers hold no routine, and tokens are already gone. */
 export const refusal = (e: unknown) =>

@@ -3,12 +3,14 @@ import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import type { Config } from './config.ts';
 import type { Choices } from './core/compare.ts';
 import { safeEqual } from './crypto.ts';
-import { recordExchange, recorder, refusal } from './evidence.ts';
+import { recordExchange, refusal } from './evidence.ts';
+import type { Recorder } from './evidence.ts';
 import { HevyClient, HevyError } from './hevy/client.ts';
 import { authorizeUrl, exchangeCode } from './hevy/oauth.ts';
 import { forPage } from './hevy/said.ts';
 import { Service, Stop, explain } from './service.ts';
-import { SESSION_MS, Store } from './store.ts';
+import { SESSION_MS } from './store.ts';
+import type { Store } from './store.ts';
 import { ReconnectNeeded, Tokens } from './tokens.ts';
 import type { Html } from './web/html.ts';
 import * as pages from './web/pages.ts';
@@ -47,16 +49,19 @@ function parseWeight(raw: string, unit: string): number | null {
 
 export interface App {
   server: Server;
-  store: Store;
-  close(): Promise<void>;
 }
 
-export function createApp(cfg: Config, log: (line: string) => void = console.log): App {
+/** What differs between Node and Cloudflare. */
+export interface Host {
+  store: Store;
+  record: Recorder;
+  log: (line: string) => void;
+}
+
+export function createApp(cfg: Config, { store, record, log }: Host): App {
   const base = new URL(cfg.baseUrl);
   const secure = base.protocol === 'https:';
   const cookieName = secure ? '__Host-mort' : 'mort';
-  const store = new Store(cfg.dbPath, cfg.storageKey, cfg.sessionSecret);
-  const record = recorder(cfg.evidenceDir, cfg.fixture);
   const tokens = new Tokens(store, cfg.oauth, record);
   const onExchange = recordExchange(record);
   const service = new Service(
@@ -116,19 +121,19 @@ export function createApp(cfg: Config, log: (line: string) => void = console.log
       const code = url.searchParams.get('code') ?? '';
       if (!sid || !store.useState(sid, state)) {
         record('oauth', { result: 'bad_state' });
-        send('Connect', pages.connect('This sign-in link was already used or has expired. Start again.'), 400);
+        send('Connect', pages.connect(cfg.hosted, 'This sign-in link was already used or has expired. Start again.'), 400);
         return;
       }
       if (url.searchParams.get('error') === 'access_denied') {
         record('oauth', { result: 'denied' });
-        send('Connect', pages.connect('You declined in Hevy, so Mort has no access. You can try again any time.'));
+        send('Connect', pages.connect(cfg.hosted, 'You declined in Hevy, so Mort has no access. You can try again any time.'));
         return;
       }
       const withCode = (sentence: string, said: string) => (said ? `${sentence} Hevy's error code: ${said}` : sentence);
       if (!code) {
         const said = forPage(url.searchParams.get('error') ?? '', []);
         record('oauth', { result: 'not_completed', ...(said ? { said } : {}) });
-        send('Connect', pages.connect(withCode('Hevy didn\'t complete the sign-in. Start again.', said)), 400);
+        send('Connect', pages.connect(cfg.hosted, withCode('Hevy didn\'t complete the sign-in. Start again.', said)), 400);
         return;
       }
       let grant;
@@ -136,7 +141,7 @@ export function createApp(cfg: Config, log: (line: string) => void = console.log
         grant = await exchangeCode(cfg.oauth, code);
       } catch (e) {
         record('oauth', { result: 'exchange_failed', ...refusal(e) });
-        send('Connect', pages.connect(withCode('Hevy didn\'t accept the sign-in. Start again. If it keeps happening, the app may be full or its credentials may be wrong.', e instanceof HevyError ? e.said : '')), 502);
+        send('Connect', pages.connect(cfg.hosted, withCode('Hevy didn\'t accept the sign-in. Start again. If it keeps happening, the app may be full or its credentials may be wrong.', e instanceof HevyError ? e.said : '')), 502);
         return;
       }
       const owner = store.saveConnection(grant.userId, grant.username, grant);
@@ -148,7 +153,7 @@ export function createApp(cfg: Config, log: (line: string) => void = console.log
     }
 
     if (!ownerId || !connection) {
-      if (method === 'GET' && path === '/') send('Connect', pages.connect(null));
+      if (method === 'GET' && path === '/') send('Connect', pages.connect(cfg.hosted, null));
       else if (method === 'GET') go('/');
       else throw new HttpStop(401, 'You\'re signed out. Go back and connect again.');
       return;
@@ -239,6 +244,8 @@ export function createApp(cfg: Config, log: (line: string) => void = console.log
   const server = createServer((req, res) => {
     res.setHeader('cache-control', 'no-store');
     res.setHeader('x-content-type-options', 'nosniff');
+    // A search engine has to be able to read this, so there is no robots.txt that blocks it.
+    res.setHeader('x-robots-tag', 'noindex, nofollow');
     // Not `no-referrer`: that makes browsers send `Origin: null` on our own forms.
     res.setHeader('referrer-policy', 'same-origin');
     // form-action also covers where a form gets redirected, so signing in to Hevy must stay a link.
@@ -264,15 +271,5 @@ export function createApp(cfg: Config, log: (line: string) => void = console.log
   });
   server.requestTimeout = 30_000;
 
-  return {
-    server,
-    store,
-    close: () => new Promise((done) => {
-      server.closeAllConnections();
-      server.close(() => {
-        store.close();
-        done();
-      });
-    }),
-  };
+  return { server };
 }

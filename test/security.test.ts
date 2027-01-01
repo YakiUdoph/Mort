@@ -11,7 +11,7 @@ import { loadConfig } from '../src/config.ts';
 import { open, seal } from '../src/crypto.ts';
 import { shape } from '../src/evidence.ts';
 import { exchangeCode, refreshTokens } from '../src/hevy/oauth.ts';
-import { Store } from '../src/store.ts';
+import { openStore } from '../src/node.ts';
 import { Browser, startApp } from './support/browser.ts';
 import { pushDay } from './support/fake-hevy.ts';
 
@@ -31,30 +31,68 @@ test('declined consent is explained and stores nothing', async () => {
 
 test('a failed sign-in shows Hevy\'s error code and logs it, but never a code, token or secret', async () => {
   const start = async () => new URL((await b.request('/auth/hevy/start')).headers.get('location')!).searchParams.get('state')!;
-  const log = () => t.evidence().entries.filter((e) => e.event === 'oauth').at(-1)!;
+  const log = async () => (await t.evidence()).entries.filter((e) => e.event === 'oauth').at(-1)!;
 
   const returned = await b.get(`/auth/hevy/callback?error=invalid_scope&state=${await start()}`);
   assert.match(returned.text, /Hevy&#39;s error code: invalid_scope/);
-  assert.deepEqual([log().result, log().said], ['not_completed', 'invalid_scope']);
+  let last = await log();
+  assert.deepEqual([last.result, last.said], ['not_completed', 'invalid_scope']);
 
   const badCode = await b.get(`/auth/hevy/callback?code=not-a-real-code&state=${await start()}`);
   assert.match(badCode.text, /Hevy&#39;s error code: invalid_grant/);
-  assert.deepEqual([log().result, log().status, log().said], ['exchange_failed', 400, 'invalid_grant']);
+  last = await log();
+  assert.deepEqual([last.result, last.status, last.said], ['exchange_failed', 400, 'invalid_grant']);
 
-  t.cfg.oauth.clientSecret = 'wrong-secret';
+  t.hevy.opts.clientSecret = 'changed-in-the-portal';
   assert.match((await b.connect()).page.text, /Hevy&#39;s error code: invalid_client/);
-  assert.deepEqual([log().status, log().said], [401, 'invalid_client']);
+  last = await log();
+  assert.deepEqual([last.status, last.said], [401, 'invalid_client']);
 
   t.hevy.refuseToken = (f) => ({ status: 500, body: { error: `boom ${f.get('code')} ${f.get('client_secret')} ${'x'.repeat(300)}` } });
   const { page, href } = await b.connect();
   assert.match(page.text, /Hevy&#39;s error code: boom \[removed\] \[removed\] x+…/);
-  assert.equal(String(log().said).length, 200);
-  for (const secret of [new URL(href).searchParams.get('code')!, 'wrong-secret', 'not-a-real-code']) {
-    assert.ok(!t.evidence().raw.includes(secret) && !page.text.includes(secret));
+  assert.equal(String((await log()).said).length, 200);
+  const { raw } = await t.evidence();
+  for (const secret of [new URL(href).searchParams.get('code')!, 'fixture-secret', 'not-a-real-code']) {
+    assert.ok(!raw.includes(secret) && !page.text.includes(secret));
   }
 
   t.hevy.refuseToken = () => ({ status: 400, body: {} });
   assert.doesNotMatch((await b.connect()).page.text, /error code/, 'no code given, none claimed');
+});
+
+test('a redirected sign-in or renewal is a failure, and the client secret isn\'t sent on', async () => {
+  let asked = 0;
+  t.hevy.refuseToken = () => {
+    asked++;
+    return { status: 307, body: {} };
+  };
+  assert.match((await b.connect()).page.text, /Hevy didn&#39;t accept the sign-in/);
+  assert.equal(asked, 1);
+  const last = (await t.evidence()).entries.at(-1)!;
+  assert.deepEqual([last.result, last.kind, last.status], ['exchange_failed', 'network', 307]);
+  await assert.rejects(refreshTokens(t.cfg.oauth, 'x'), { kind: 'network', status: 307, outcomeUnknown: true });
+  assert.equal(asked, 2);
+});
+
+test('search engines are told to keep out of every page, redirect and error', async () => {
+  const at = async (path: string) => (await b.request(path)).headers.get('x-robots-tag');
+  for (const path of ['/', '/style.css', '/auth/hevy/start', '/auth/hevy/callback', '/setup']) assert.equal(await at(path), 'noindex, nofollow', path);
+  assert.match((await b.get('/')).text, /<meta name="robots" content="noindex,nofollow">/);
+  await b.connect();
+  for (const path of ['/setup', '/nope']) assert.equal(await at(path), 'noindex, nofollow', path);
+});
+
+test('the privacy text fits where Mort runs', async () => {
+  const { text } = await b.get('/');
+  if (t.cfg.hosted) {
+    assert.match(text, /Mort runs on Cloudflare, which stores this for Mort/);
+    assert.match(text, /Disconnecting deletes all of it from Mort at once\. Cloudflare can still restore deleted data for up to 30 days\. It stays encrypted\./);
+    assert.match(text, /technical log on Cloudflare for 7 days/);
+  } else {
+    assert.match(text, /Nothing goes to anyone else\. Disconnecting deletes all of it\./);
+    assert.doesNotMatch(text, /Cloudflare/);
+  }
 });
 
 test('Connect works when Hevy redirects between its own hosts', async () => {
@@ -163,7 +201,7 @@ test('a refused renewal is explained in plain words, and its code is only in the
     assert.doesNotMatch(page.text, /invalid_grant|Hevy said/, visit);
     assert.doesNotMatch(page.text, /is kept/, 'nothing is linked yet, so nothing is claimed');
   }
-  const renewals = t.evidence().entries.filter((e) => e.result === 'renewal_failed');
+  const renewals = (await t.evidence()).entries.filter((e) => e.result === 'renewal_failed');
   assert.deepEqual(renewals.map((e) => [e.kind, e.status, e.said]), [['auth', 400, 'invalid_grant']]);
   await b.connect();
   assert.match((await b.get('/setup')).text, /Choose your main routine/);
@@ -176,7 +214,7 @@ test('a renewal refused for another reason still shows that reason until the lif
     t.hevy.expireAccess();
     t.hevy.refuseToken = () => ({ status: 400, body: { error } });
     for (const visit of ['first', 'second']) assert.ok((await b.get('/setup')).text.includes(`Hevy said: “${shown}”`), `${error}, ${visit}`);
-    assert.equal(t.evidence().entries.at(-1)!.said, error);
+    assert.equal((await t.evidence()).entries.at(-1)!.said, error);
     t.hevy.refuseToken = null;
     await b.connect();
   }
@@ -212,10 +250,11 @@ test('a renewal Hevy can\'t answer now: reason shown and logged without tokens, 
     const shown = /Hevy said: “([^”]*)”/.exec(page.text)![1]!;
     assert.match(shown, /^busy \[removed\] \[removed\] y+…$/);
     assert.equal(shown.length, 200);
-    const last = t.evidence().entries.filter((e) => e.result === 'renewal_failed').at(-1)!;
+    const last = (await t.evidence()).entries.filter((e) => e.result === 'renewal_failed').at(-1)!;
     assert.deepEqual([last.kind, last.status, last.said], [kind, status, shown]);
   }
-  for (const secret of [...before, 'fixture-secret']) assert.ok(!t.evidence().raw.includes(secret));
+  const { raw } = await t.evidence();
+  for (const secret of [...before, 'fixture-secret']) assert.ok(!raw.includes(secret));
   t.hevy.refuseToken = null;
   assert.match((await b.get('/setup')).text, /Choose your main routine/, 'no new sign-in needed');
 });
@@ -259,13 +298,13 @@ test('nothing readable is stored on disk, and data survives a restart', async ()
   const dir = await mkdtemp(join(tmpdir(), 'mort-'));
   const file = join(dir, 'm.sqlite');
   const [k, secret] = [randomBytes(32), randomBytes(32)];
-  const store = new Store(file, k, secret);
+  const store = openStore(file, k, secret);
   const owner = store.saveConnection('hevy-user-1', 'someone', { accessToken: 'ACCESS-TOKEN', refreshToken: 'REFRESH-TOKEN', expiresAt: 1 });
   const sid = store.createSession(owner);
   store.close();
   const raw = readFileSync(file).toString('latin1');
   for (const secretText of ['ACCESS-TOKEN', 'REFRESH-TOKEN', 'someone', 'hevy-user-1', sid]) assert.ok(!raw.includes(secretText), secretText);
-  const again = new Store(file, k, secret);
+  const again = openStore(file, k, secret);
   assert.equal(again.connection(owner)?.tokens.refreshToken, 'REFRESH-TOKEN');
   assert.equal(again.session(sid)?.ownerId, owner);
   again.close();
@@ -273,7 +312,7 @@ test('nothing readable is stored on disk, and data survives a restart', async ()
 });
 
 test('the database lets one caller claim a preview, and holds one unresolved write per lifter', () => {
-  const store = new Store(':memory:', randomBytes(32), randomBytes(32));
+  const store = openStore(':memory:', randomBytes(32), randomBytes(32));
   const owner = store.saveConnection('u', 'n', { accessToken: 'a', refreshToken: 'r', expiresAt: 1 });
   const change = { kind: 'update' as const, linkId: 'l', sourceFingerprint: '', targetFingerprint: '', choices: {} };
   const first = store.preview(owner, change);

@@ -48,6 +48,9 @@ export interface ClientOptions {
 
 const MAX_PAGES = 100;
 
+/** Any answer below 400 that isn't a success. Mort can't tell what happened to the request. */
+export const isRedirect = (res: Response) => !res.ok && res.status < 400;
+
 function kindFor(status: number, body: unknown): HevyErrorKind {
   const code = typeof body === 'object' && body !== null ? (body as { error?: unknown }).error : undefined;
   if (status === 401) return 'auth';
@@ -109,7 +112,8 @@ export class HevyClient {
           ...(body === undefined ? {} : { 'content-type': 'application/json' }),
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-        redirect: 'error',
+        // Never followed: that could send the write, or the token, somewhere else. Cloudflare can't do 'error'.
+        redirect: 'manual',
         signal: AbortSignal.timeout(this.#opts.timeoutMs ?? 15_000),
       });
       text = await res.text();
@@ -117,6 +121,11 @@ export class HevyClient {
       const kind = e instanceof Error && e.name === 'TimeoutError' ? 'timeout' : 'network';
       report({ status: null, error: kind });
       throw new HevyError(kind, null, isWrite);
+    }
+
+    if (isRedirect(res)) {
+      report({ status: res.status, error: 'network' });
+      throw new HevyError('network', res.status, isWrite);
     }
 
     let json: unknown;

@@ -1,0 +1,30 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "mort",
+  "main": "src/worker.ts",
+  // Not newer than the local runtime, so local tests and the deployed Worker behave the same.
+  "compatibility_date": "2026-12-17",
+  "workers_dev": true,
+  "preview_urls": false,
+  "send_metrics": false,
+
+  // The whole app runs in one object with its own SQLite database.
+  "durable_objects": { "bindings": [{ "name": "MORT", "class_name": "Mort" }] },
+  "exports": { "Mort": { "type": "durable-object", "storage": "sqlite" } },
+
+  "vars": {
+    "MORT_BASE_URL": "https://mort.yakiudoph.workers.dev",
+    "HEVY_REDIRECT_URI": "https://mort.yakiudoph.workers.dev/auth/hevy/callback"
+  },
+  // Set with `wrangler secret put`. A deploy stops if one is missing.
+  "secrets": { "required": ["HEVY_CLIENT_ID", "HEVY_CLIENT_SECRET", "MORT_SESSION_SECRET", "MORT_STORAGE_KEY"] },
+
+  // The sign-in callback address holds a one-time code. Invocation logs would store it, and any other
+  // log line carries its request's address too, so the first are off and query strings are removed.
+  "observability": {
+    "redact_query_string": true,
+    "logs": { "enabled": true, "invocation_logs": false },
+    "traces": { "enabled": false },
+    "issues": { "enabled": false }
+  }
+}
