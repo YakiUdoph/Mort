@@ -55,6 +55,8 @@ export interface ExerciseTemplate {
   title: string;
   type: string;
   equipment: string | null;
+  /** The main muscle. */
+  muscle: string | null;
   isCustom: boolean;
 }
 

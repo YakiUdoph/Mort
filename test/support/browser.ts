@@ -105,6 +105,8 @@ export async function startApp(dbPath = ':memory:') {
 
 export interface Page { status: number; url: string; text: string }
 
+const unescapeHtml = (s: string) => s.replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+
 /** Just enough browser for the tests: one cookie, redirects, and forms read from the page. */
 export class Browser {
   base: string;
@@ -129,7 +131,8 @@ export class Browser {
       if (new URL(p, this.base).origin !== this.base) return { status: 303, url: p, text: '' };
       r = await this.request(p);
     }
-    return { status: r.status, url: p, text: await r.text() };
+    // A no-break space reads like any other.
+    return { status: r.status, url: p, text: (await r.text()).replaceAll('\u00a0', ' ') };
   }
 
   async get(path: string) {
@@ -141,29 +144,36 @@ export class Browser {
     return this.#follow(res, path);
   }
 
-  /** The form whose action matches, with its hidden fields. */
+  /** The form whose action matches, with what a browser would send if nothing was touched. Buttons are left out. */
   #form(page: Page, action: RegExp) {
-    for (const [, target, inner] of page.text.matchAll(/<form[^>]*method="post"[^>]*action="([^"]+)"[^>]*>([\s\S]*?)<\/form>/g)) {
+    for (const [, target, attrs, inner] of page.text.matchAll(/<form(?=[^>]*action="([^"]+)")([^>]*method="post"[^>]*)>([\s\S]*?)<\/form>/g)) {
       if (!action.test(target!)) continue;
-      const hidden = Object.fromEntries([...inner!.matchAll(/type="hidden" name="([^"]+)" value="([^"]*)"/g)].map((m) => [m[1]!, m[2]!]));
-      return { target: target!, hidden };
+      const id = /id="([^"]+)"/.exec(attrs!)?.[1];
+      const own = [...inner!.matchAll(/<input[^>]*>/g), ...(id ? page.text.matchAll(new RegExp(`<input[^>]* form="${id}"[^>]*>`, 'g')) : [])];
+      const fields: Record<string, string> = {};
+      for (const [input] of own) {
+        const get = (name: string) => unescapeHtml(new RegExp(` ${name}="([^"]*)"`).exec(input)?.[1] ?? '');
+        if (/radio|checkbox/.test(get('type')) && !/ checked/.test(input)) continue;
+        if (get('name')) fields[get('name')] = get('value');
+      }
+      return { target: target!, fields };
     }
     throw new Error(`No form for ${action} on ${page.url}:\n${page.text}`);
   }
 
-  async submit(page: Page, action: RegExp, fields: Record<string, string> = {}) {
-    const { target, hidden } = this.#form(page, action);
-    return this.post(target, { ...hidden, ...fields });
+  async submit(page: Page, action: RegExp, typed: Record<string, string> = {}) {
+    const { target, fields } = this.#form(page, action);
+    return this.post(target, { ...fields, ...typed });
   }
 
   /** Taps the button and returns a way to close the tab before the answer arrives. */
   tap(page: Page, action: RegExp): () => void {
-    const { target, hidden } = this.#form(page, action);
+    const { target, fields } = this.#form(page, action);
     const req = request(new URL(target, this.base), {
       method: 'POST', headers: { cookie: this.cookie, origin: this.base, 'content-type': 'application/x-www-form-urlencoded' },
     });
     req.on('error', () => {});
-    req.end(new URLSearchParams(hidden).toString());
+    req.end(new URLSearchParams(fields).toString());
     return () => void req.destroy();
   }
 

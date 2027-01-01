@@ -232,6 +232,19 @@ export class Store {
     });
   }
 
+  /** Both routine names as last confirmed. They come from finished operations, because a link doesn't hold them. */
+  names({ ownerId, gymName }: Link): { main: string | null; home: string | null } {
+    const names: { main: string | null; home: string | null } = { main: null, home: null };
+    for (const row of this.#db.all(`SELECT * FROM operations WHERE owner_id = ? AND status = 'verified' ORDER BY updated_at`, ownerId)) {
+      const { change } = this.#readOp(row)!;
+      if (change.kind === 'create') {
+        names.home = change.title;
+        names.main = change.title.slice(0, -` (${gymName})`.length);
+      } else if (change.expected) names.home = change.expected.title;
+    }
+    return names;
+  }
+
   // Operations
 
   /** Replaces any earlier unsent preview, so only the newest one can be applied. */

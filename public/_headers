@@ -1,0 +1,11 @@
+# Cloudflare sends these with the files in this folder. On Node, src/app.ts sends the same ones.
+/*
+  X-Robots-Tag: noindex, nofollow
+  X-Content-Type-Options: nosniff
+  Cache-Control: no-cache
+/img/*
+  ! Cache-Control
+  Cache-Control: public, max-age=604800
+/archivo.woff2
+  ! Cache-Control
+  Cache-Control: public, max-age=604800

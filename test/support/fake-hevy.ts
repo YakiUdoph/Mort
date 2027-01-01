@@ -11,15 +11,37 @@ interface Set_ { type: string; weight_kg: number | null; reps: number | null; re
 export interface FakeExercise { exercise_template_id: string; superset_id: number | null; rest_seconds: number | null; notes: string[]; sets: Set_[] }
 export interface FakeRoutine { id: string; owner: string; title: string; folder_id: number | null; updated_at: string; hiddenNotes: string | null; exercises: FakeExercise[]; /** Fields to answer with instead, to imitate data Mort can't read. */ raw?: Record<string, unknown> }
 
+const template = (id: string, title: string, muscle: string, equipment: string, type = 'weight_reps') =>
+  ({ id, title, type, primary_muscle_group: muscle, equipment, secondary_muscle_groups: [], is_custom: false, thumbnail_url: null });
+
 export const TEMPLATES = [
-  { id: 'BB-BENCH', title: 'Bench Press (Barbell)', type: 'weight_reps', equipment: 'barbell' },
-  { id: 'DB-BENCH', title: 'Bench Press (Dumbbell)', type: 'weight_reps', equipment: 'dumbbell' },
-  { id: 'OHP', title: 'Overhead Press (Barbell)', type: 'weight_reps', equipment: 'barbell' },
-  { id: 'PUSHUP', title: 'Push Up', type: 'reps_only', equipment: 'none' },
-  { id: 'PLANK', title: 'Plank', type: 'duration', equipment: 'none' },
-  ...Array.from({ length: 205 }, (_, i) => ({ id: `T${i}`, title: `Filler Exercise ${i}`, type: 'weight_reps', equipment: 'other' })),
-  { id: 'LAST', title: 'Zercher Squat (Barbell)', type: 'weight_reps', equipment: 'barbell' },
-].map((t) => ({ ...t, primary_muscle_group: 'chest', secondary_muscle_groups: [], is_custom: false, thumbnail_url: null }));
+  template('BB-BENCH', 'Bench Press (Barbell)', 'chest', 'barbell'),
+  template('FLOOR', 'Floor Press (Kettlebell)', 'chest', 'kettlebell'),
+  template('FLY', 'Chest Fly (Dumbbell)', 'chest', 'dumbbell'),
+  template('BAND-PRESS', 'Chest Press (Band)', 'chest', 'resistance_band'),
+  template('INCLINE-BB', 'Incline Bench Press (Barbell)', 'chest', 'barbell'),
+  template('INCLINE-DB', 'Incline Bench Press (Dumbbell)', 'chest', 'dumbbell'),
+  template('DB-BENCH', 'Bench Press (Dumbbell)', 'chest', 'dumbbell'),
+  template('RING-PUSHUP', 'Ring Push Up', 'chest', 'suspension', 'bodyweight_reps'),
+  template('MACHINE-PRESS', 'Chest Press (Machine)', 'chest', 'machine'),
+  template('PLATE-PRESS', 'Svend Press', 'chest', 'plate'),
+  template('OHP', 'Overhead Press (Barbell)', 'shoulders', 'barbell'),
+  template('PUSHUP', 'Push Up', 'chest', 'none', 'reps_only'),
+  template('CHEST-HOLD', 'Bench Press Hold', 'chest', 'machine', 'duration'),
+  template('PLANK', 'Plank', 'abdominals', 'none', 'duration'),
+  template('GOBLET', 'Goblet Squat (Kettlebell)', 'quadriceps', 'kettlebell'),
+  template('GOBLET-DB', 'Goblet Squat (Dumbbell)', 'quadriceps', 'dumbbell'),
+  template('SQUAT', 'Squat (Barbell)', 'quadriceps', 'barbell'),
+  template('RING-ROW', 'Ring Row', 'upper_back', 'suspension', 'bodyweight_reps'),
+  template('DB-ROW', 'Dumbbell Row', 'upper_back', 'dumbbell'),
+  template('CURL', 'Bicep Curl (Dumbbell)', 'biceps', 'dumbbell'),
+  template('BAND-CURL', 'Bicep Curl (Band)', 'biceps', 'resistance_band'),
+  template('ABWHEEL', 'Ab Wheel', 'abdominals', 'other', 'reps_only'),
+  template('CRUNCH', 'Crunch (Weighted)', 'abdominals', 'plate'),
+  template('LONG', 'Single Arm Half Kneeling Landmine Press with Slow Eccentric and Pause at the Top', 'shoulders', 'other'),
+  ...Array.from({ length: 205 }, (_, i) => template(`T${i}`, `Filler Exercise ${i}`, 'other', 'other')),
+  template('LAST', 'Zercher Squat (Barbell)', 'quadriceps', 'barbell'),
+];
 
 export const set = (weight_kg: number | null, reps: number | null = 8, extra: Partial<Set_> = {}): Set_ => ({
   type: 'normal', weight_kg, reps, rep_range: null, distance_meters: null, duration_seconds: null, custom_metric: null, ...extra,
@@ -249,4 +271,11 @@ export type FakeHevy = Awaited<ReturnType<typeof startFakeHevy>>;
 export const pushDay = (): FakeExercise[] => [
   exercise('BB-BENCH', [set(80), set(80), set(80)], { notes: ['Pause on the chest'], rest_seconds: 120 }),
   exercise('OHP', [set(20, 10, { type: 'warmup' }), set(40, null, { rep_range: { start: 6, end: 10 } }), set(42.5, 5)], { notes: ['Brace', 'No leg drive'], superset_id: 0 }),
+];
+
+const three = (kg: number | null, reps: number) => [set(kg, reps), set(kg, reps), set(kg, reps)];
+/** The routine in the design preview. */
+export const fullBody = (): FakeExercise[] => [
+  exercise('BB-BENCH', three(40, 8)), exercise('GOBLET', three(16, 10)), exercise('RING-ROW', three(null, 10)),
+  exercise('CURL', three(10, 12)), exercise('ABWHEEL', three(null, 10)),
 ];

@@ -51,7 +51,7 @@ export class Service {
   #store: Store;
   #clientFor: (ownerId: string) => HevyClient;
   #record: Recorder;
-  #templates = new Map<string, { at: number; list: ExerciseTemplate[] }>();
+  #templates = new Map<string, { at: number; list: Promise<ExerciseTemplate[]>; byId: Map<string, ExerciseTemplate> | null }>();
   /** Operations being sent by this process. Reconciling one of these would race with it. */
   #sending = new Set<string>();
 
@@ -68,12 +68,22 @@ export class Service {
     return this.#clientFor(ownerId).getRoutine(id);
   }
 
-  async templates(ownerId: string): Promise<ExerciseTemplate[]> {
+  /** Requests that arrive together share one read of the list. A failed read is not kept. */
+  templates(ownerId: string): Promise<ExerciseTemplate[]> {
     const hit = this.#templates.get(ownerId);
     if (hit && Date.now() - hit.at < TEMPLATE_CACHE_MS) return hit.list;
-    const list = await this.#clientFor(ownerId).listTemplates();
-    this.#templates.set(ownerId, { at: Date.now(), list });
-    return list;
+    const entry = { at: Date.now(), list: this.#clientFor(ownerId).listTemplates(), byId: null as Map<string, ExerciseTemplate> | null };
+    this.#templates.set(ownerId, entry);
+    entry.list.then(
+      (list) => { entry.byId = new Map(list.map((t) => [t.id, t])); },
+      () => { if (this.#templates.get(ownerId) === entry) this.#templates.delete(ownerId); },
+    );
+    return entry.list;
+  }
+
+  /** The list as it is in memory now, without asking Hevy. */
+  knownTemplates(ownerId: string): Map<string, ExerciseTemplate> | null {
+    return this.#templates.get(ownerId)?.byId ?? null;
   }
 
   #assertFree(ownerId: string) {
@@ -94,7 +104,7 @@ export class Service {
     const types = new Map(templates.map((t) => [t.id, t.type]));
     const resolved = swaps.map((s) => {
       const template = templates.find((t) => t.id === s.templateId);
-      if (!template) throw new Stop('That replacement isn\'t in your Hevy exercise list.');
+      if (!template) throw new Stop('That replacement isn’t in your Hevy exercise list.');
       return { index: s.index, template, weightKg: s.weightKg };
     });
     const draft = draftTarget(source, types, resolved);
@@ -155,7 +165,7 @@ export class Service {
         return await client.getRoutine(id, known);
       } catch (e) {
         if (e instanceof HevyError && e.kind === 'not_found') {
-          throw new Stop(`Hevy can't find your ${which} routine. If you deleted it, unlink and set up again.${hevySaid(e)}`);
+          throw new Stop(`Hevy can’t find your ${which} routine. If you deleted it, unlink and set up again.${hevySaid(e)}`);
         }
         throw e;
       }
@@ -164,18 +174,19 @@ export class Service {
     return { main, home };
   }
 
-  /** Sends one approved preview, then reads it back. Returns the operation in its final state. */
-  async apply(ownerId: string, operationId: string): Promise<Operation> {
+  /** Sends one approved preview, then reads it back. Returns the exercises it changed, so the page can point at them. */
+  async apply(ownerId: string, operationId: string): Promise<string[]> {
     const op = this.#store.operation(ownerId, operationId);
     if (!op) throw new Stop('That preview is no longer available. Check for changes again.');
     // A repeated tap lands here. Report what happened instead of sending again.
     if (op.status !== 'ready' || !this.#store.claim(ownerId, operationId)) {
-      return this.#store.operation(ownerId, operationId) ?? op;
+      return [];
     }
+    let changed: string[] = [];
     this.#sending.add(op.id);
     try {
       if (op.change.kind === 'create') await this.#applyCreate(op, op.change);
-      else await this.#applyUpdate(op, op.change);
+      else changed = await this.#applyUpdate(op, op.change);
     } catch (e) {
       const now = this.#store.operation(ownerId, op.id);
       const { change } = op;
@@ -189,7 +200,7 @@ export class Service {
     }
     const done = this.#store.operation(ownerId, op.id)!;
     this.#record('apply', { operation: this.#store.alias('op', op.id), kind: op.change.kind, status: done.status });
-    return done;
+    return changed;
   }
 
   async #applyCreate(op: Operation, change: CreateChange) {
@@ -210,7 +221,7 @@ export class Service {
       return;
     }
     if (id === null) {
-      this.#store.setOperation(op, 'uncertain', ['Hevy accepted the routine but didn\'t say which one it is.'], change);
+      this.#store.setOperation(op, 'uncertain', ['Hevy accepted the routine but didn’t say which one it is.'], change);
       return;
     }
     change.createdId = id;
@@ -224,7 +235,7 @@ export class Service {
     try {
       got = await this.#clientFor(op.ownerId).getRoutine(id, [change.title, change.exercises]);
     } catch (e) {
-      this.#store.setOperation(op, 'uncertain', [`The routine was sent, but Mort couldn't read it back yet.${hevySaid(e)}`], change);
+      this.#store.setOperation(op, 'uncertain', [`The routine was sent, but Mort couldn’t read it back yet.${hevySaid(e)}`], change);
       return;
     }
     const diffs = diffRoutine({ title: change.title, exercises: change.exercises }, got);
@@ -244,21 +255,22 @@ export class Service {
     this.#store.complete({ ...op, change }, { sourceId: change.sourceId, targetId: id, gymName: change.gymName, rows });
   }
 
-  async #applyUpdate(op: Operation, change: UpdateChange) {
+  async #applyUpdate(op: Operation, change: UpdateChange): Promise<string[]> {
     const link = this.#store.link(op.ownerId);
     if (!link || link.id !== change.linkId) throw new Stop('The link changed after this preview.');
     const { main, home } = await this.#readPair(op.ownerId, link);
     if (fingerprint(main) !== change.sourceFingerprint || fingerprint(home) !== change.targetFingerprint) {
       this.#store.setOperation(op, 'stale', ['One of the routines changed after this preview.']);
-      return;
+      return [];
     }
     const plan = compare(link.rows, main, home, change.choices);
     if (plan.blockers.length) throw new Stop(...plan.blockers);
     const settled = settledRows(plan);
 
-    if (!plan.rows.some((r) => r.outcome.kind === 'propose')) {
+    const changed = plan.rows.filter((r) => r.outcome.kind === 'propose').map((r) => r.rowId);
+    if (changed.length === 0) {
       this.#store.complete(op, { ...link, rows: advance(link.rows, plan, settled, main, home) });
-      return;
+      return [];
     }
     const refusals = this.#refusals(home, plan);
     if (refusals.length) throw new Stop(...refusals);
@@ -275,9 +287,10 @@ export class Service {
       await this.#clientFor(op.ownerId).updateRoutine(link.targetId, updateBody(home, exercises), exercises);
     } catch (e) {
       this.#settleFailedWrite(op, change, e);
-      return;
+      return [];
     }
     await this.#verifyUpdate(op, change, link);
+    return changed;
   }
 
   async #verifyUpdate(op: Operation, change: UpdateChange, link: Link) {
@@ -287,7 +300,7 @@ export class Service {
     try {
       got = await this.#clientFor(op.ownerId).getRoutine(link.targetId, expected);
     } catch (e) {
-      this.#store.setOperation(op, 'uncertain', [`The change was sent, but Mort couldn't read it back yet.${hevySaid(e)}`], change);
+      this.#store.setOperation(op, 'uncertain', [`The change was sent, but Mort couldn’t read it back yet.${hevySaid(e)}`], change);
       return;
     }
     const diffs = diffRoutine(expected, got);
@@ -342,7 +355,7 @@ export class Service {
     const unreadable = all.unreadable.filter((r) => r.id === null || !known.includes(r.id));
     const candidates = all.routines.filter((r) => !known.includes(r.id) && diffRoutine({ title: change.title, exercises: change.exercises }, r).length === 0);
     if (confirmedId !== undefined) {
-      if (!candidates.some((r) => r.id === confirmedId)) throw new Stop('That routine doesn\'t match the copy Mort sent.');
+      if (!candidates.some((r) => r.id === confirmedId)) throw new Stop('That routine doesn’t match the copy Mort sent.');
       change.createdId = confirmedId;
       await this.#verifyCreate(op, change, confirmedId);
       return settled();
@@ -354,7 +367,7 @@ export class Service {
   abandonCreate(ownerId: string, operationId: string) {
     const op = this.#store.operation(ownerId, operationId);
     if (op?.change.kind === 'create' && op.status === 'uncertain' && !op.change.createdId) {
-      this.#store.setOperation(op, 'not_saved', ['You confirmed the routine isn\'t in Hevy.']);
+      this.#store.setOperation(op, 'not_saved', ['You confirmed the routine isn’t in Hevy.']);
     }
   }
 
@@ -381,15 +394,15 @@ function cause(e: unknown): string {
   switch (e.kind) {
     case 'auth': return 'Hevy no longer accepts this connection. Connect again.';
     case 'routine_limit':
-      return 'Hevy says you\'ve reached your routine limit. Free accounts can keep 4. Delete one you don\'t need in Hevy, then try again.';
+      return 'Hevy says you’ve reached your routine limit. Free accounts can keep 4. Delete one you don’t need in Hevy, then try again.';
     case 'forbidden': return 'Hevy refused this. Mort may not have the permission it needs.';
-    case 'not_found': return 'Hevy can\'t find that routine in your account.';
-    case 'invalid': return 'Hevy didn\'t accept the routine. Nothing was saved.';
+    case 'not_found': return 'Hevy can’t find that routine in your account.';
+    case 'invalid': return 'Hevy didn’t accept the routine. Nothing was saved.';
     case 'rate_limited': return 'Hevy is limiting requests. Wait 5 minutes, then try again.';
     case 'conflict': return 'Hevy reported a conflict. Mort needs to check what was saved.';
-    case 'bad_response': return 'Hevy\'s answer wasn\'t in the format Mort expects.';
+    case 'bad_response': return 'Hevy’s answer wasn’t in the format Mort expects.';
     case 'timeout': return 'Hevy took too long to answer.';
-    case 'network': return 'Mort couldn\'t reach Hevy.';
+    case 'network': return 'Mort couldn’t reach Hevy.';
     case 'server': return 'Hevy had a problem answering.';
   }
 }

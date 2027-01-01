@@ -100,9 +100,13 @@ test('the Worker as it will be deployed: its own address, the real Hevy sign-in 
   const get = (path: string, cookie = '') => fetch(dev!.url + path, { redirect: 'manual', headers: cookie ? { cookie } : {} });
   const home = await get('/');
   assert.equal(home.status, 200);
-  const text = await home.text();
-  assert.match(text, /Mort runs on Cloudflare/);
-  assert.doesNotMatch(text, /SIMULATED|FIXTURE/i);
+  assert.doesNotMatch(await home.text(), /SIMULATED|FIXTURE/i);
+  assert.match(await (await get('/about')).text(), /Mort runs on Cloudflare/);
+  for (const path of ['/mort.css', '/mort.js', '/archivo.woff2', '/img/main.webp']) {
+    const file = await get(path);
+    assert.equal(file.status, 200, path);
+    assert.equal(file.headers.get('x-robots-tag'), 'noindex, nofollow', path);
+  }
   assert.match(home.headers.get('strict-transport-security')!, /max-age/);
 
   const start = await get('/auth/hevy/start');
@@ -127,6 +131,7 @@ test('the deploy settings: one free object, this address, and no request address
   assert.deepEqual(config.exports, { Mort: { type: 'durable-object', storage: 'sqlite' } });
   assert.deepEqual(config.vars, { MORT_BASE_URL: HOST, HEVY_REDIRECT_URI: `${HOST}/auth/hevy/callback` });
   assert.equal(config.preview_urls, false);
+  assert.deepEqual(config.assets, { directory: './public' }, 'free to serve, and nothing else is published');
   assert.deepEqual(config.observability, {
     redact_query_string: true, logs: { enabled: true, invocation_logs: false }, traces: { enabled: false }, issues: { enabled: false },
   });

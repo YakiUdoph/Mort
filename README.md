@@ -2,9 +2,9 @@
 
 Mort keeps your second-gym routine in [Hevy](https://www.hevyapp.com) up to date when your main routine changes.
 
-You pick a main routine, swap an exercise for the one you use at the other gym, and enter the weight you use there. Mort creates one linked copy. When you later go from 3 to 4 sets in the main routine, Mort shows you the matching change for the copy. It saves only after you approve, then reads the routine back from Hevy to check it. Your swap and your weight stay.
+You pick a main routine, swap an exercise for the one you use at the other gym, and enter the weight you use there. Mort suggests up to six replacements for the same main muscle with other equipment, and you can search for anything else. Mort creates one linked copy. When you later go from 3 to 4 sets in the main routine, Mort shows you the matching change for the copy. It saves only after you approve, then reads the routine back from Hevy to check it. Your swap and your weight stay.
 
-**Status:** early. Connecting, creating the copy, updating it and reading it back have worked with one real Hevy account, the developer's own. No other lifter has tried Mort yet, and there is no public link yet.
+**Status:** early. Connecting, creating the copy, updating it and reading it back have worked with one real Hevy account, the developer's own. No other lifter has tried Mort yet. There is a test link for a few lifters, kept out of search engines, and no public release.
 
 Mort is an independent companion for Hevy, not run or endorsed by Hevy.
 
@@ -24,6 +24,8 @@ You need Node 26 or newer and a Hevy account. Mort has no runtime packages.
 4. Run `npm run dev` and open http://localhost:4310.
 
 To look around without a Hevy account, run `npm run dev:fixture`. Every page is marked as simulated.
+
+Every step works without JavaScript. The script only adds dragging, plus and minus, and motion. Style, script, pictures and font are in `public/`, and nothing is loaded from other sites. The font is [Archivo](https://github.com/Omnibus-Type/Archivo), under the [SIL Open Font License](public/archivo-LICENSE.txt).
 
 ## Host it on Cloudflare
 
@@ -63,7 +65,7 @@ Cloudflare's own request log is off, because it would store the sign-in address.
 | Command | What it does |
 |---|---|
 | `npm test` | Runs the tests against a simulated Hevy |
-| `npm run test:hosted` | Runs the same workflow and security tests in Cloudflare's runtime on your computer, plus restarts and crashes |
+| `npm run test:hosted` | Runs the same page, workflow and security tests in Cloudflare's runtime on your computer, plus restarts and crashes |
 | `npm run typecheck` | Checks the types |
 | `npm run check:contract` | Compares Hevy's public API file with the fields Mort uses |
 

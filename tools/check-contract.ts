@@ -28,6 +28,10 @@ const read = s.Routine;
 expect('Routine (read)', read, ['created_at', 'exercises', 'folder_id', 'id', 'title', 'updated_at']);
 expect('Exercise (read)', read?.properties?.exercises?.items, [...exercise, 'index', 'title']);
 expect('Set (read)', read?.properties?.exercises?.items?.properties?.sets?.items, [...setKeys, 'index']);
+expect('Exercise (list)', s.ExerciseTemplate, ['equipment', 'id', 'is_custom', 'primary_muscle_group', 'secondary_muscle_groups', 'thumbnail_url', 'title', 'type']);
+// A new one would get the picture for unknown equipment, and nothing else would break.
+const equipment = ['none', 'barbell', 'dumbbell', 'kettlebell', 'machine', 'plate', 'resistance_band', 'suspension', 'other'];
+if (s.EquipmentCategory?.enum?.join() !== equipment.join()) problems.push(`Equipment: now ${s.EquipmentCategory?.enum?.join(', ')}`);
 for (const v of ['Post', 'Put']) {
   expect(`Routine (${v})`, s[`${v}RoutinesRequestBody`]?.properties?.routine, ['exercises', 'folder_id', 'notes', 'title']);
   expect(`Exercise (${v})`, s[`${v}RoutinesRequestExercise`], exercise);

@@ -153,6 +153,7 @@ export function parseTemplate(v: unknown): ExerciseTemplate {
     title: str(o.title, 'template.title'),
     type: str(o.type, 'template.type'),
     equipment: typeof o.equipment === 'string' ? o.equipment : null,
+    muscle: typeof o.primary_muscle_group === 'string' ? o.primary_muscle_group : null,
     isCustom: o.is_custom === true,
   };
 }

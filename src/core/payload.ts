@@ -33,10 +33,10 @@ export function unwritable(exercises: RoutineExercise[]): string[] {
   if (exercises.length === 0) out.push('The routine has no exercises.');
   for (const e of exercises) {
     if (e.sets.length === 0) out.push(`${e.title} has no sets.`);
-    if (!whole(e.supersetId) || !whole(e.restSeconds)) out.push(`${e.title} has a rest time or superset Hevy won't accept back.`);
-    if (e.notes.some((n) => n.length < 1 || n.length > 10_000)) out.push(`${e.title} has a note Hevy won't accept back.`);
+    if (!whole(e.supersetId) || !whole(e.restSeconds)) out.push(`${e.title} has a rest time or superset Hevy won’t accept back.`);
+    if (e.notes.some((n) => n.length < 1 || n.length > 10_000)) out.push(`${e.title} has a note Hevy won’t accept back.`);
     if (e.sets.some((s) => !whole(s.reps) || !whole(s.distanceMeters) || !whole(s.durationSeconds))) {
-      out.push(`${e.title} has a fractional target Hevy won't accept back.`);
+      out.push(`${e.title} has a fractional target Hevy won’t accept back.`);
     }
   }
   return out;
@@ -62,14 +62,14 @@ export function draftTarget(source: Routine, sourceTypes: Map<string, string>, s
     const { template } = swap;
     if (template.id === e.templateId) problems.push(`${e.title}: pick a different exercise.`);
     if (source.exercises.some((x, j) => j !== i && x.templateId === template.id)) {
-      problems.push(`${template.title} is already in this routine, so Mort couldn't tell the two apart later.`);
+      problems.push(`${template.title} is already in this routine, so Mort couldn’t tell the two apart later.`);
     }
     if (!REP_TYPES.includes(sourceTypes.get(e.templateId) ?? '') || !REP_TYPES.includes(template.type)) {
       problems.push(`${e.title}: only exercises counted in reps can be swapped for now.`);
     }
     if (!isStraight(e)) problems.push(`${e.title}: only identical working sets can be swapped for now.`);
     if (swap.weightKg !== null && !LOADED_TYPES.includes(template.type)) {
-      problems.push(`${template.title} doesn't take a weight in Hevy. Leave it empty.`);
+      problems.push(`${template.title} doesn’t take a weight in Hevy. Leave it empty.`);
     }
     if (e.notes.length > 0) dropped.push(`Your note on ${e.title} stays in the main routine only.`);
     return {

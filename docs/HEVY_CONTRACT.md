@@ -49,6 +49,7 @@ Mort sent one routine note, then an update without the `notes` field. Hevy accep
 | Update | `PUT` with the routine's contents. No conditional header | Reads both routines again just before writing, then reads back |
 | Empty set fields | `null` is allowed. Others report that `PUT` refuses `"rep_range": null` | Leaves every empty set field out of `PUT`. `POST` sends `null` |
 | Exercise identity | Only a position and an exercise template | Matches by template when it's unique. Repeated exercises must be untouched, otherwise it stops |
+| Exercise list | Each exercise has one `primary_muscle_group`, one `equipment` out of nine, and a `type` | Suggests replacements with the same muscle, other equipment and a type counted in reps. Equipment also picks the picture, and an unknown one gets the wheel |
 | Notes on an exercise | `pinned_notes` replaces all notes. Note IDs change on every update | Sends every note back, compares text and ignores IDs |
 | Notes on the routine | Accepted on writes, **missing from the read schema** | Leaves `notes` out. Can't see or check such a note |
 | Folder | Listed for `PUT`. Another client reports it's rejected | Leaves it out and checks the folder on readback |

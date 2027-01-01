@@ -8,6 +8,9 @@
   "preview_urls": false,
   "send_metrics": false,
 
+  // Style, script, pictures and font. Cloudflare sends these itself, with the headers in public/_headers.
+  "assets": { "directory": "./public" },
+
   // The whole app runs in one object with its own SQLite database.
   "durable_objects": { "bindings": [{ "name": "MORT", "class_name": "Mort" }] },
   "exports": { "Mort": { "type": "durable-object", "storage": "sqlite" } },

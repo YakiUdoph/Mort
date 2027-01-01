@@ -73,7 +73,7 @@ function match(side: 'main' | 'home', rows: { rowId: string; was: RoutineExercis
     else if (before.length === after.length && before.every((r, k) => sameExercise(r.was, now[after[k]!]!))) {
       before.forEach((r, k) => matched.set(r.rowId, after[k]!));
     } else {
-      problems.push(`${title} appears more than once in your ${side} routine, so Mort can't tell which one changed.`);
+      problems.push(`${title} appears more than once in your ${side} routine, so Mort can’t tell which one changed.`);
     }
   }
   const order = rows.flatMap((r) => matched.get(r.rowId) ?? []);
@@ -96,7 +96,7 @@ function compareRow(row: LinkRow, main: RoutineExercise, home: RoutineExercise, 
     return manual('This exercise is not counted in reps, so Mort leaves it to you.');
   }
   if (!isStraight(mainWas) || !isStraight(main)) {
-    return manual('The sets in your main routine are not all the same, so Mort can\'t copy the count safely.');
+    return manual('The sets in your main routine are not all the same, so Mort can’t copy the count safely.');
   }
   if (!sameRx(mainWas.sets[0]!, main.sets[0]!)) {
     return manual('Both the reps and the set count changed in your main routine. Mort only copies set counts.');
@@ -111,7 +111,7 @@ function compareRow(row: LinkRow, main: RoutineExercise, home: RoutineExercise, 
     return { kind: 'conflict', priorMain: m0, priorHome: h0, main: m1, home: h1, canUseMain: homeStraight };
   }
   if (!homeStraight) {
-    return manual('Your home sets are not all the same, so Mort can\'t tell which one to repeat.');
+    return manual('Your home sets are not all the same, so Mort can’t tell which one to repeat.');
   }
   return choice === 'home' ? { kind: 'keep_home' } : { kind: 'propose', from: h1, to: m1 };
 }

@@ -32,8 +32,13 @@ const linkUp = async () => {
 const opUrl = (page: Page) => /action="(\/op\/[\w-]+)\/apply"/.exec(page.text)![1]!;
 /** What the lifter reads, without markup. */
 const plain = (text: string) => text.replace(/<[^>]+>/g, '');
+/** Both exercises in the same row, main gym first. */
+const rowOf = (...names: [main: string, home: string]) => {
+  const [main, home] = names.map((n) => n.replace(/[()]/g, '\\$&'));
+  return new RegExp(`<li[^>]*>(?:(?!</li>)[\\s\\S])*${main}(?:(?!</li>)[\\s\\S])*${home}`);
+};
 const check = async () => b.submit(await b.get('/link'), /^\/link\/check$/);
-const REFRESH = /Refresh Hevy before you edit this routine there\. A page that was already open can overwrite this change\./;
+const REFRESH = /Refresh Hevy before you edit this routine there\.<\/b> A page that was already open can overwrite this change\./;
 const addSet = (r: FakeRoutine, n = 1) => t.hevy.edit(r, (x) => {
   for (let i = 0; i < n; i++) x.exercises[0]!.sets.push({ ...x.exercises[0]!.sets[0]! });
 });
@@ -42,7 +47,8 @@ test('create: one new routine, swap and home load used, everything else copied, 
   await b.connect();
   const before = structuredClone(main);
   const review = await preview();
-  assert.match(review.text, /Bench Press \(Barbell\) → Bench Press \(Dumbbell\)/);
+  assert.match(review.text, rowOf('Bench Press (Barbell)', 'Bench Press (Dumbbell)'));
+  assert.match(review.text, /New routine, not created yet/);
   assert.match(review.text, /Your note on Bench Press \(Barbell\) stays in the main routine only/);
   assert.equal(t.hevy.writes().length, 0, 'previewing writes nothing');
   const done = await b.submit(review, /apply$/);
@@ -200,8 +206,8 @@ test('an open Hevy page puts the home routine back after a save: both counts sho
   await b.submit(await check(), /apply$/);
   t.hevy.edit(home, (r) => { r.exercises = old; });
   const kept = await check();
-  assert.match(kept.text, /<h1>Nothing to save, but the set counts differ<\/h1>/);
-  assert.match(plain(kept.text), /Bench Press \(Dumbbell\).*You changed this one here only, so it stays at 3 sets\. Main has 4\./);
+  assert.match(kept.text, /<b>Nothing to save, but the set counts differ<\/b>/);
+  assert.match(plain(kept.text), /Bench Press \(Dumbbell\)[\s\S]*You changed this one here only, so it stays at 3 sets\. Main has 4\./);
   assert.doesNotMatch(kept.text, /up to date|Apply change/);
   assert.equal(t.hevy.writes().length, 1);
   addSet(home);
@@ -334,7 +340,7 @@ test('a redirected create is never sent again, and a redirected read is a failur
   t.hevy.faults.push(...Array(2).fill({ method: 'GET', fault: { status: 302, body: () => ({}) } }));
   const page = await other.get(`/setup/${main.id}`);
   assert.equal(page.status, 502);
-  assert.match(page.text, /Mort couldn&#39;t reach Hevy/);
+  assert.match(page.text, /Mort couldn’t reach Hevy/);
 });
 
 test('the success page names what was checked, and says the routine note wasn\'t', async () => {
@@ -346,7 +352,7 @@ test('the success page names what was checked, and says the routine note wasn\'t
   assert.ok(created.includes(`these match what you approved: its name, ${rest}`), 'Hevy picks the folder of a new copy, so it isn\'t claimed');
   assert.ok(updated.includes(`these match what you approved: its name, folder, ${rest}`));
   for (const page of [created, updated]) {
-    assert.match(page, /Mort can't see a note on the whole routine, so it didn't check that\./);
+    assert.match(page, /Mort can’t see a note on the whole routine, so it didn’t check that\./);
     assert.doesNotMatch(page, /everything matches/);
   }
 });
@@ -402,7 +408,7 @@ test('free account limit, 429 and 400 are told apart and save nothing', async ()
   t.hevy.faults.push({ method: 'POST', fault: 'status:429' });
   assert.match((await create()).text, /limiting requests/);
   t.hevy.faults.push({ method: 'POST', fault: 'status:400' });
-  assert.match((await create()).text, /didn&#39;t accept the routine/);
+  assert.match((await create()).text, /didn’t accept the routine/);
   assert.equal(t.hevy.routines.length, 4);
 });
 
@@ -459,7 +465,7 @@ test('a 401: renewed once and saved, and if Hevy still refuses the page says why
 test('the routine limit and a missing routine keep Mort\'s explanation and add Hevy\'s', async () => {
   const home = await linkUp();
   t.hevy.routines.splice(t.hevy.routines.indexOf(home), 1);
-  assert.match((await check()).text, /can&#39;t find your Home routine[^<]*set up again\. Hevy said: “Routine not found”/);
+  assert.match((await check()).text, /can’t find your Home routine[^<]*set up again\. Hevy said: “Routine not found”/);
   assert.deepEqual(await said(404), ['Routine not found']);
   await b.submit(await b.get('/link'), /unlink$/);
   t.hevy.opts.freeLimit = 1;
@@ -476,7 +482,7 @@ test('a refused read that names the routine: shown to the lifter, kept out of th
   addSet(main);
   const review = await check();
   t.hevy.duringWrite = () => t.hevy.faults.push({ method: 'GET', fault: refuse('Push (Home) is locked, Bench Press (Dumbbell) too', 403) });
-  assert.match((await b.submit(review, /apply$/)).text, /couldn&#39;t read it back yet\. Hevy said: “Push \(Home\) is locked/);
+  assert.match((await b.submit(review, /apply$/)).text, /couldn’t read it back yet\. Hevy said: “Push \(Home\) is locked/);
   assert.equal((await said(403)).at(-1), '[removed]) is locked, [removed]) too');
 });
 
@@ -488,7 +494,7 @@ test('a refused read while creating the copy is kept out of the log too', async 
   assert.equal((await said(403)).at(-1), '[removed] has [removed]), denied');
   const again = await preview();
   t.hevy.duringWrite = () => t.hevy.faults.push({ method: 'GET', fault: refuse('Push (Home) has Bench Press (Dumbbell), denied', 403) });
-  assert.match((await b.submit(again, /apply$/)).text, /couldn&#39;t read it back yet\. Hevy said: “Push \(Home\)/);
+  assert.match((await b.submit(again, /apply$/)).text, /couldn’t read it back yet\. Hevy said: “Push \(Home\)/);
   assert.equal((await said(403)).at(-1), '[removed]) has [removed]), denied');
 });
 
@@ -498,7 +504,7 @@ test('a 400 while reading back: the page says why, without claiming nothing was 
   const review = await check();
   t.hevy.duringWrite = () => t.hevy.faults.push({ method: 'GET', fault: refuse('Invalid request') });
   const lost = await b.submit(review, /apply$/);
-  assert.match(lost.text, /couldn&#39;t read it back yet\. Hevy said: “Invalid request”/);
+  assert.match(lost.text, /couldn’t read it back yet\. Hevy said: “Invalid request”/);
   assert.doesNotMatch(lost.text, /Nothing was saved/);
   assert.equal(home.exercises[0]!.sets.length, 4);
   assert.match((await b.submit(lost, /check$/)).text, /Saved and checked/);
@@ -541,11 +547,11 @@ test('a routine that can\'t be read is listed as unavailable with the reason, an
   await b.connect();
   const list = await b.get('/setup');
   assert.equal(list.status, 200);
-  assert.equal(list.text.match(/Use this routine/g)?.length, 2);
+  assert.equal(list.text.match(/<a class="rt pane" href="\/setup\//g)?.length, 2);
   assert.match(list.text, /Legs/);
   assert.match(list.text, /Unavailable: Odd sets<[\s\S]*exercise 1, set 2, type: unknown set type/);
   assert.match(list.text, /Unavailable: No list<[\s\S]*exercises: expected a list/);
-  assert.match(list.text, /Unavailable: A routine whose name Mort can&#39;t read<[\s\S]*title: expected text/);
+  assert.match(list.text, /Unavailable: A routine whose name Mort can’t read<[\s\S]*title: expected text/);
   assert.match((await create()).text, /Saved and checked/, 'an unreadable routine doesn\'t block setup');
 });
 
@@ -565,7 +571,7 @@ test('uncertain create: a new routine Mort can\'t read is pointed out, an older 
   const copy = t.hevy.routines.find((r) => r.title === 'Push (Home)')!;
   copy.raw = { exercises: null };
   const look = await b.submit(lost, /check$/);
-  assert.match(look.text, /Push \(Home\)<\/strong><br>This routine is new, but Mort can't read it/);
+  assert.match(look.text, /Push \(Home\)<\/b><br>This routine is new, but Mort can’t read it/);
   assert.doesNotMatch(look.text, /Old odd one|This is the new copy/);
   delete copy.raw;
   assert.match((await b.submit(await b.submit(look, /check$/), /check$/)).text, /Saved and checked/);
@@ -585,15 +591,15 @@ test('a field Mort does not know blocks the write by name', async () => {
 test('deleted home routine asks for a new link', async () => {
   const home = await linkUp();
   t.hevy.routines.splice(t.hevy.routines.indexOf(home), 1);
-  assert.match((await check()).text, /can&#39;t find your Home routine/);
+  assert.match((await check()).text, /can’t find your Home routine/);
 });
 
 test('swaps that could not be tracked or copied safely are refused', async () => {
   await b.connect();
   assert.match((await preview({ template: 'OHP' })).text, /already in this routine/);
   assert.match((await preview({ row: '1' })).text, /only identical working sets/);
-  assert.match((await preview({ template: 'PUSHUP' })).text, /doesn&#39;t take a weight/);
-  assert.match((await preview({ template: 'nope' })).text, /isn&#39;t in your Hevy exercise list/);
+  assert.match((await preview({ template: 'PUSHUP' })).text, /doesn’t take a weight/);
+  assert.match((await preview({ template: 'nope' })).text, /isn’t in your Hevy exercise list/);
   assert.match((await preview({ weight: 'heavy' })).text, /Enter the weight as a number/);
   assert.equal(t.hevy.writes().length, 0);
 });

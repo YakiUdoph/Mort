@@ -1,7 +1,7 @@
 // FIXTURE TESTS. OAuth, sessions, isolation and storage against a SIMULATED Hevy.
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -34,23 +34,23 @@ test('a failed sign-in shows Hevy\'s error code and logs it, but never a code, t
   const log = async () => (await t.evidence()).entries.filter((e) => e.event === 'oauth').at(-1)!;
 
   const returned = await b.get(`/auth/hevy/callback?error=invalid_scope&state=${await start()}`);
-  assert.match(returned.text, /Hevy&#39;s error code: invalid_scope/);
+  assert.match(returned.text, /Hevy’s error code: invalid_scope/);
   let last = await log();
   assert.deepEqual([last.result, last.said], ['not_completed', 'invalid_scope']);
 
   const badCode = await b.get(`/auth/hevy/callback?code=not-a-real-code&state=${await start()}`);
-  assert.match(badCode.text, /Hevy&#39;s error code: invalid_grant/);
+  assert.match(badCode.text, /Hevy’s error code: invalid_grant/);
   last = await log();
   assert.deepEqual([last.result, last.status, last.said], ['exchange_failed', 400, 'invalid_grant']);
 
   t.hevy.opts.clientSecret = 'changed-in-the-portal';
-  assert.match((await b.connect()).page.text, /Hevy&#39;s error code: invalid_client/);
+  assert.match((await b.connect()).page.text, /Hevy’s error code: invalid_client/);
   last = await log();
   assert.deepEqual([last.status, last.said], [401, 'invalid_client']);
 
   t.hevy.refuseToken = (f) => ({ status: 500, body: { error: `boom ${f.get('code')} ${f.get('client_secret')} ${'x'.repeat(300)}` } });
   const { page, href } = await b.connect();
-  assert.match(page.text, /Hevy&#39;s error code: boom \[removed\] \[removed\] x+…/);
+  assert.match(page.text, /Hevy’s error code: boom \[removed\] \[removed\] x+…/);
   assert.equal(String((await log()).said).length, 200);
   const { raw } = await t.evidence();
   for (const secret of [new URL(href).searchParams.get('code')!, 'fixture-secret', 'not-a-real-code']) {
@@ -67,7 +67,7 @@ test('a redirected sign-in or renewal is a failure, and the client secret isn\'t
     asked++;
     return { status: 307, body: {} };
   };
-  assert.match((await b.connect()).page.text, /Hevy didn&#39;t accept the sign-in/);
+  assert.match((await b.connect()).page.text, /Hevy didn’t accept the sign-in/);
   assert.equal(asked, 1);
   const last = (await t.evidence()).entries.at(-1)!;
   assert.deepEqual([last.result, last.kind, last.status], ['exchange_failed', 'network', 307]);
@@ -75,24 +75,91 @@ test('a redirected sign-in or renewal is a failure, and the client secret isn\'t
   assert.equal(asked, 2);
 });
 
-test('search engines are told to keep out of every page, redirect and error', async () => {
+test('search engines are told to keep out of every page, file, redirect and error', async () => {
   const at = async (path: string) => (await b.request(path)).headers.get('x-robots-tag');
-  for (const path of ['/', '/style.css', '/auth/hevy/start', '/auth/hevy/callback', '/setup']) assert.equal(await at(path), 'noindex, nofollow', path);
-  assert.match((await b.get('/')).text, /<meta name="robots" content="noindex,nofollow">/);
+  for (const path of ['/', '/about', '/connect', '/mort.css', '/mort.js', '/icon.svg', '/archivo.woff2', '/img/home.webp', '/auth/hevy/start', '/auth/hevy/callback', '/setup', '/nope']) {
+    assert.equal(await at(path), 'noindex, nofollow', path);
+  }
+  for (const path of ['/', '/about', '/connect']) assert.match((await b.get(path)).text, /<meta name="robots" content="noindex,nofollow">/);
   await b.connect();
   for (const path of ['/setup', '/nope']) assert.equal(await at(path), 'noindex, nofollow', path);
 });
 
 test('the privacy text fits where Mort runs', async () => {
-  const { text } = await b.get('/');
-  if (t.cfg.hosted) {
-    assert.match(text, /Mort runs on Cloudflare, which stores this for Mort/);
-    assert.match(text, /Disconnecting deletes all of it from Mort at once\. Cloudflare can still restore deleted data for up to 30 days\. It stays encrypted\./);
-    assert.match(text, /technical log on Cloudflare for 7 days/);
-  } else {
-    assert.match(text, /Nothing goes to anyone else\. Disconnecting deletes all of it\./);
-    assert.doesNotMatch(text, /Cloudflare/);
+  const everywhere = [
+    'Read, create and edit routines and routine folders. Mort only creates one copy and edits that copy.',
+    'Read exercises and pinned notes, so you can pick a replacement.',
+    'Hevy also shares your username and profile picture. Mort keeps your username, the connection and the two linked routines, encrypted.',
+  ];
+  const hosted = [
+    'Mort runs on Cloudflare, which stores this for Mort. Nothing goes to anyone else.',
+    'Disconnecting deletes all of it from Mort at once. Cloudflare can still restore deleted data for up to 30 days. It stays encrypted.',
+    "Mort also keeps a technical log on Cloudflare for 7 days: what it asked Hevy, whether that worked, and things like the number of sets. It removes your sign-in details and your routines' names, weights and notes.",
+  ];
+  // Before signing in: on the public About page, and on the page with the Connect button.
+  for (const path of ['/about', '/connect']) {
+    const { text } = await b.get(path);
+    for (const line of [...everywhere, ...(t.cfg.hosted ? hosted : ['Nothing goes to anyone else. Disconnecting deletes all of it.'])]) assert.ok(text.includes(line), `${path}: ${line}`);
+    if (!t.cfg.hosted) assert.doesNotMatch(text, /Cloudflare/);
   }
+  await b.connect();
+  assert.ok((await b.get('/about')).text.includes(everywhere[2]!), 'and after');
+});
+
+test('every page may only use this site\'s own style, script, pictures and font, with nothing written inside it', async () => {
+  const main = t.hevy.add('user-a', 'Push', pushDay());
+  const pages = [await b.request('/'), await b.request('/about'), await b.request('/connect')];
+  await b.connect();
+  const review = await b.submit(await b.get(`/setup/${main.id}`), /^\/setup\//, { template: 'DB-BENCH', weight: '12' });
+  const done = await b.submit(review, /apply$/);
+  pages.push(...await Promise.all([done.url, '/link', '/about', '/welcome', '/nope'].map((p) => b.request(p))));
+  for (const res of pages) {
+    assert.equal(res.headers.get('content-security-policy'),
+      "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; font-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
+    const text = await res.text();
+    assert.doesNotMatch(text, /<style|<[^>]+ (style|on\w+)=|javascript:/i);
+    assert.deepEqual([...text.matchAll(/<script[^>]*>[^<]*<\/script>/g)].map(String), ['<script src="/mort.js" defer></script>']);
+    for (const [, url] of text.matchAll(/ (?:src|srcset|href|action)="([^"]*)"/g)) assert.match(url!, /^(\/(?!\/)|#|\?|https:\/\/github\.com\/YakiUdoph\/Mort$)/);
+  }
+  const css = await (await b.request('/mort.css')).text();
+  for (const [, url] of css.matchAll(/url\(([^)]*)\)/g)) assert.equal((await b.request(`/${url}`)).status, 200, url);
+  assert.doesNotMatch(css, /@import|https?:/);
+});
+
+test('the site\'s files: right type, kept by the browser as long as they should be, and nothing outside the folder', async () => {
+  for (const [path, type, cache] of [
+    ['/mort.css', /^text\/css/, 'no-cache'], ['/mort.js', /^(text|application)\/javascript/, 'no-cache'], ['/icon.svg', /^image\/svg\+xml/, 'no-cache'],
+    ['/img/pair.webp', /^image\/webp/, 'public, max-age=604800'], ['/archivo.woff2', /^font\/woff2/, 'public, max-age=604800'],
+  ] as const) {
+    const res = await b.request(path);
+    assert.equal(res.status, 200, path);
+    assert.match(res.headers.get('content-type')!, type);
+    assert.equal(res.headers.get('cache-control'), cache, path);
+    assert.equal(res.headers.get('x-content-type-options'), 'nosniff', path);
+  }
+  for (const path of ['/_headers', '/img', '/img/', '/img/none.webp', '/package.json', '/..%2fpackage.json', '/img/..%2f..%2fpackage.json']) assert.equal((await b.request(path)).status, 404, path);
+  assert.deepEqual(readdirSync('public').filter((f) => f !== 'img').sort(), ['_headers', 'archivo-LICENSE.txt', 'archivo.woff2', 'icon.svg', 'mort.css', 'mort.js'], 'only what a page needs');
+  for (const name of ['barbell', 'pair', 'kettlebell', 'machine', 'plate', 'band', 'rings', 'mat', 'wheel']) assert.equal((await b.request(`/img/${name}.webp`)).status, 200, name);
+});
+
+test('the welcome page: an example that says so, works by link alone, and has none of the preview\'s own controls', async () => {
+  const shown = (text: string) => /data-step="(\d)" aria-label="Example/.exec(text)![1];
+  const first = await b.get('/');
+  assert.match(first.text, /aria-label="Example with two gyms\. Nothing here is from Hevy\."/);
+  assert.equal(first.text.match(/<p class="eg">Example<\/p>/g)?.length, 2, 'on both sides');
+  assert.equal(shown(first.text), '0');
+  for (const n of ['1', '2', '0']) assert.ok(first.text.includes(`href="?example=${n}"`), 'a plain link for each step');
+  assert.equal(shown((await b.get('/?example=1')).text), '1');
+  assert.equal(shown((await b.get('/?example=2')).text), '2');
+  for (const odd of ['9', '-1', 'x', '1.5']) assert.match(shown((await b.get(`/?example=${odd}`)).text)!, /^[012]$/);
+  assert.doesNotMatch(first.text, /Add a set in Hevy|See Mort stop itself|Trying the design|Design preview/);
+  await b.connect();
+  assert.match((await b.get('/welcome')).text, /Change your plan here/, 'still there when signed in');
+});
+
+test('signed out: private pages lead to Connect, and other addresses don\'t exist', async () => {
+  for (const path of ['/setup', '/setup/x', '/link', '/op/x']) assert.equal((await b.get(path)).url, '/connect', path);
+  for (const path of ['/nope', '/setups', '/favicon.ico', '/pic/DB-BENCH']) assert.equal((await b.get(path)).status, 404, path);
 });
 
 test('Connect works when Hevy redirects between its own hosts', async () => {
@@ -101,12 +168,12 @@ test('Connect works when Hevy redirects between its own hosts', async () => {
   assert.equal(first.status, 308);
   assert.notEqual(new URL(first.headers.get('location')!).host, new URL(start.headers.get('location')!).host);
   await b.connect();
-  assert.match((await b.get('/')).text, /Choose your main routine/);
+  assert.match((await b.get('/')).text, /Which routine do you follow at your main gym\?/);
 });
 
 test('signing in is always a link, because form-action would block a form that ends up on another host', async () => {
-  const signIn = /<a class="button" href="\/auth\/hevy\/start">/;
-  const res = await b.request('/');
+  const signIn = /<a class="btn" href="\/auth\/hevy\/start">/;
+  const res = await b.request('/connect');
   assert.match(res.headers.get('content-security-policy')!, /form-action 'self'/);
   const connect = await res.text();
   t.hevy.add('user-a', 'Push', pushDay());
@@ -144,7 +211,7 @@ test('forms need this session\'s token, and other origins are refused', async ()
   assert.equal((await post({ origin: t.cfg.baseUrl })).status, 403);
   assert.equal((await post({ origin: 'https://evil.example' })).status, 403);
   assert.equal((await new Browser(t.cfg.baseUrl).post('/disconnect', { csrf: '' })).status, 401);
-  assert.match((await b.get('/setup')).text, /Choose your main routine/, 'still connected');
+  assert.match((await b.get('/setup')).text, /Which routine do you follow at your main gym\?/, 'still connected');
 });
 
 test('one lifter cannot see or use another lifter\'s routine, preview or link', async () => {
@@ -155,7 +222,7 @@ test('one lifter cannot see or use another lifter\'s routine, preview or link', 
   const other = new Browser(t.cfg.baseUrl);
   await other.connect();
   assert.equal((await other.get(review.url)).status, 404);
-  assert.match((await other.get(`/setup/${mine.id}`)).text, /can&#39;t find that routine/);
+  assert.match((await other.get(`/setup/${mine.id}`)).text, /can’t find that routine/);
   const csrf = /name="csrf" value="([^"]+)"/;
   t.hevy.add('user-b', 'Legs', pushDay());
   const theirs = csrf.exec((await other.get(`/setup/${t.hevy.routines.at(-1)!.id}?q=dumbbell`)).text)![1]!;
@@ -183,7 +250,7 @@ test('revoked access asks for a new connection, and reconnecting keeps the link'
     assert.match(gone.text, /Connect Hevy again/);
     assert.match(gone.text, /Mort no longer has access to your Hevy account\./);
     assert.match(gone.text, /Your linked Home routine is kept\./);
-    assert.match(gone.text, /<a class="button" href="\/auth\/hevy\/start">Connect Hevy<\/a>/);
+    assert.match(gone.text, /<a class="btn" href="\/auth\/hevy\/start">Connect Hevy<\/a>/);
     assert.doesNotMatch(gone.text, /Go back|invalid_grant/);
   }
   await b.connect();
@@ -204,7 +271,7 @@ test('a refused renewal is explained in plain words, and its code is only in the
   const renewals = (await t.evidence()).entries.filter((e) => e.result === 'renewal_failed');
   assert.deepEqual(renewals.map((e) => [e.kind, e.status, e.said]), [['auth', 400, 'invalid_grant']]);
   await b.connect();
-  assert.match((await b.get('/setup')).text, /Choose your main routine/);
+  assert.match((await b.get('/setup')).text, /Which routine do you follow at your main gym\?/);
 });
 
 test('a renewal refused for another reason still shows that reason until the lifter reconnects', async () => {
@@ -256,7 +323,7 @@ test('a renewal Hevy can\'t answer now: reason shown and logged without tokens, 
   const { raw } = await t.evidence();
   for (const secret of [...before, 'fixture-secret']) assert.ok(!raw.includes(secret));
   t.hevy.refuseToken = null;
-  assert.match((await b.get('/setup')).text, /Choose your main routine/, 'no new sign-in needed');
+  assert.match((await b.get('/setup')).text, /Which routine do you follow at your main gym\?/, 'no new sign-in needed');
 });
 
 test('a short code or refresh token is removed too, though it doesn\'t look like one', async () => {
@@ -275,13 +342,15 @@ test('disconnect deletes the stored connection, link and session', async () => {
   b.cookie = old;
   assert.match((await b.get('/link')).text, /Connect Hevy/);
   await b.connect();
-  assert.match((await b.get('/')).text, /Choose your main routine/, 'link is gone after reconnecting');
+  assert.match((await b.get('/')).text, /Which routine do you follow at your main gym\?/, 'link is gone after reconnecting');
 });
 
 test('routine names are escaped', async () => {
   t.hevy.add('user-a', '<img src=x onerror=alert(1)>', pushDay());
   await b.connect();
-  assert.doesNotMatch((await b.get('/setup')).text, /<img/);
+  const { text } = await b.get('/setup');
+  assert.match(text, /&lt;img src=x onerror=alert\(1\)&gt;/);
+  assert.doesNotMatch(text, /<img src=x/);
 });
 
 test('wrong host, unknown pages and oversized forms fail cleanly', async () => {
