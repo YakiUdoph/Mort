@@ -70,6 +70,42 @@ test('main 3 to 4: same home routine, swap and load kept, then a second check wr
   assert.equal(t.hevy.writes().length, 1);
 });
 
+test('an exercise with a rep range: swapped, updated and read back, with no empty set field sent on PUT', async () => {
+  const range = () => set(80, null, { rep_range: { start: 8, end: 12 } });
+  main.exercises[0]!.sets = [range(), range(), range()];
+  const home = await linkUp();
+  addSet(main);
+  const review = await check();
+  assert.match(review.text, /3 → 4/);
+  assert.match((await b.submit(review, /apply$/)).text, /Saved and checked/);
+  const put = t.hevy.writes()[0]!.body as { routine: { exercises: { sets: object[] }[] } };
+  assert.deepEqual(put.routine.exercises[0]!.sets, Array(4).fill({ type: 'normal', weight_kg: 12, rep_range: { start: 8, end: 12 } }));
+  assert.deepEqual(put.routine.exercises[1]!.sets[0], { type: 'warmup', weight_kg: 20, reps: 10 });
+  assert.deepEqual(home.exercises[0]!.sets, Array(4).fill({ ...range(), weight_kg: 12 }));
+  assert.match((await check()).text, /is up to date/);
+});
+
+test('the simulated Hevy answers like the real one: no rep_range without a range, and no null set field on PUT', async () => {
+  await b.connect();
+  const [token] = t.hevy.issued();
+  const call = async (method: string, path: string, body?: unknown) => {
+    const res = await fetch(t.hevy.url + path, { method, headers: { authorization: `Bearer ${token}` }, ...(body ? { body: JSON.stringify(body) } : {}) });
+    return { status: res.status, json: await res.json() as { error?: string; routine: { id: string; exercises: { sets: Record<string, unknown>[] }[] } } };
+  };
+  const sets = (await call('GET', `/v1/routines/${main.id}`)).json.routine.exercises[1]!.sets;
+  assert.deepEqual(sets.map((s) => 'rep_range' in s), [false, true, false]);
+  assert.deepEqual([sets[1]!.reps, sets[0]!.custom_metric], [null, null], 'every other empty field is there, as null');
+
+  const body = (extra: object) => ({ routine: { title: 'X', exercises: [{ exercise_template_id: 'OHP', superset_id: null, rest_seconds: null, sets: [{ type: 'normal', ...extra }] }] } });
+  assert.equal((await call('POST', '/v1/routines', { routine: { ...body({ reps: 5, rep_range: null }).routine } })).status, 201);
+  for (const field of ['rep_range', 'reps', 'weight_kg', 'distance_meters', 'duration_seconds', 'custom_metric']) {
+    const res = await call('PUT', `/v1/routines/${main.id}`, body({ [field]: null }));
+    assert.equal(res.status, 400, field);
+    assert.match(res.json.error!, /received null/);
+  }
+  assert.equal((await call('PUT', `/v1/routines/${main.id}`, body({ reps: 5 }))).status, 200);
+});
+
 test('a second change after the first: 3 to 4, then 4 to 5, on the same home routine', async () => {
   const home = await linkUp();
   for (const [from, to] of [[3, 4], [4, 5]] as const) {

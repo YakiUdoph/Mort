@@ -94,8 +94,8 @@ test('the update body repeats the home set and carries every other field through
   assert.deepEqual(body.exercises[1], {
     exercise_template_id: 'press', superset_id: 0, rest_seconds: null, pinned_notes: [{ content: 'a' }, { content: 'b' }],
     sets: [
-      { type: 'warmup', weight_kg: 20, reps: 10, distance_meters: null, duration_seconds: null, custom_metric: null, rep_range: null },
-      { type: 'normal', weight_kg: 40, reps: null, distance_meters: null, duration_seconds: null, custom_metric: null, rep_range: { start: 6, end: 10 } },
+      { type: 'warmup', weight_kg: 20, reps: 10 },
+      { type: 'normal', weight_kg: 40, rep_range: { start: 6, end: 10 } },
     ],
   });
   assert.equal('notes' in body, false, 'notes are not sent when Hevy did not return them');

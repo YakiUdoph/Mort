@@ -68,6 +68,9 @@ export interface SetBody {
   rep_range: RepRange | null;
 }
 
+/** An update names a field only when it has a value. */
+export type UpdateSetBody = Pick<SetBody, 'type'> & { [K in keyof Omit<SetBody, 'type'>]?: NonNullable<SetBody[K]> };
+
 export interface ExerciseBody {
   exercise_template_id: string;
   superset_id: number | null;
@@ -81,5 +84,5 @@ export interface CreateRoutineBody {
 }
 
 export interface UpdateRoutineBody {
-  routine: { title: string; notes?: string | null; exercises: ExerciseBody[] };
+  routine: { title: string; notes?: string | null; exercises: (Omit<ExerciseBody, 'sets'> & { sets: UpdateSetBody[] })[] };
 }

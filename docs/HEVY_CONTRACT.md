@@ -1,6 +1,23 @@
-# Hevy contract, as documented
+# Hevy contract
 
-Read on 30 December 2026 from the [OpenAPI file](https://developers.hevy.com/openapi.json), [authentication guide](https://developers.hevy.com/authentication), [rate limits](https://developers.hevy.com/rate-limits) and [terms](https://developers.hevy.com/terms). Nothing here has been observed with a real account yet. `npm run check:contract` reports any later change to the fields Mort uses.
+Read on 30 December 2026 from the [OpenAPI file](https://developers.hevy.com/openapi.json), [authentication guide](https://developers.hevy.com/authentication), [rate limits](https://developers.hevy.com/rate-limits) and [terms](https://developers.hevy.com/terms). `npm run check:contract` reports any later change to the fields Mort uses.
+
+Reading has been checked with a real account. Creating and updating haven't, so those rows are still only what Hevy documents or others report.
+
+## Checked with a real account
+
+On 31 December 2026 and 1 January 2027, 13 answers from the routine list, single routines and the exercise list were compared with the OpenAPI file by field name and type. There was one difference.
+
+| Topic | Documented | Seen | What Mort does |
+|---|---|---|---|
+| `rep_range` on a set without a range | `null` | **The field is missing** | Reads a missing `rep_range` as no range. Any other missing set field still stops a rewrite |
+| `rep_range` on a set with a range | `start` and `end` | Both there, as numbers | Keeps them |
+| `reps` on a set with a range | Number or `null` | There, as `null` | Keeps it empty |
+| Other empty set fields | `null` | There, as `null` | Nothing special |
+| Notes on the routine | Not in the read schema | Not returned | See below |
+| Staying connected | Access tokens last 1 hour | Reads still worked hours later without a new sign-in | Renews when needed |
+
+Not seen yet: a set without a weight, an exercise without notes or in a superset, a routine outside a folder, an exercise without a rest time, and any value in `distance_meters`, `duration_seconds` or `custom_metric`.
 
 ## Connecting
 
@@ -21,6 +38,7 @@ Read on 30 December 2026 from the [OpenAPI file](https://developers.hevy.com/ope
 | Topic | Documented | What Mort does |
 |---|---|---|
 | Update | `PUT` with the routine's contents. No conditional header | Reads both routines again just before writing, then reads back |
+| Empty set fields | `null` is allowed. Others report that `PUT` refuses `"rep_range": null` | Leaves every empty set field out of `PUT`. `POST` still sends `null` |
 | Exercise identity | Only a position and an exercise template | Matches by template when it's unique. Repeated exercises must be untouched, otherwise it stops |
 | Notes on an exercise | `pinned_notes` replaces all notes. Note IDs change on every update | Sends every note back, compares text and ignores IDs |
 | Notes on the routine | Accepted on writes, **missing from the read schema** | Never invents it. Live check needed |
@@ -37,6 +55,8 @@ Read on 30 December 2026 from the [OpenAPI file](https://developers.hevy.com/ope
 
 ## Reported by others, not confirmed
 
+- `PUT` answers `400` with `Expected object, received null` when `rep_range` is `null`. `POST` accepts it ([app-ghisa #94](https://github.com/alessiopalomba/app-ghisa/pull/94), [hevy-mcp #301](https://github.com/chrisdoc/hevy-mcp/pull/301), [run #480](https://github.com/jhonnold/run/pull/480)). The simulated Hevy is stricter and refuses any null set field on `PUT`.
+- Rep ranges written through the API were saved but showed as blank reps in the Hevy app in February 2026 ([hevy-mcp #261](https://github.com/chrisdoc/hevy-mcp/issues/261)). Mort's readback can't see that, so it needs a look in the app.
 - Write responses are wrapped as `{"routine": {...}}` ([hevy-mcp #1229](https://github.com/chrisdoc/hevy-mcp/pull/1229)). Mort accepts wrapped, bare or empty answers and always reads back.
 - `@` in a note may cause a `400` ([skill notes](https://mulerun.com/skillshub/@jakubrohleder/agent-toolkit~hevy:20260126150418)).
 - `POST /v1/routines` has returned `409` at least once ([hevy-mcp #1020](https://github.com/chrisdoc/hevy-mcp/issues/1020)). Mort treats that as unknown and checks.

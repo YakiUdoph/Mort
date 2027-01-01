@@ -40,7 +40,8 @@ const SET_KEYS = [
   'index', 'type', 'weight_kg', 'reps', 'rep_range', 'distance_meters', 'duration_seconds', 'custom_metric',
 ];
 const EXERCISE_REQUIRED = ['rest_seconds', 'superset_id'];
-const SET_REQUIRED = ['weight_kg', 'reps', 'rep_range', 'distance_meters', 'duration_seconds', 'custom_metric'];
+// Hevy leaves `rep_range` out of a set without one. It sends every other empty set field as null.
+const SET_REQUIRED = ['weight_kg', 'reps', 'distance_meters', 'duration_seconds', 'custom_metric'];
 
 function audit(o: Obj, known: string[], required: string[], at: string, out: Set<string>) {
   for (const k of Object.keys(o)) if (!known.includes(k)) out.add(`${at} has a field Mort does not know: ${k}`);

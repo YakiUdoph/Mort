@@ -1,5 +1,6 @@
 import type {
-  CreateRoutineBody, ExerciseBody, ExerciseTemplate, Routine, RoutineExercise, RoutineSet, UpdateRoutineBody,
+  CreateRoutineBody, ExerciseBody, ExerciseTemplate, Routine, RoutineExercise, RoutineSet, SetBody, UpdateRoutineBody,
+  UpdateSetBody,
 } from '../hevy/types.ts';
 import type { Plan } from './compare.ts';
 import { LOADED_TYPES, REP_TYPES, isStraight } from './content.ts';
@@ -13,6 +14,9 @@ const setBody = (s: RoutineSet) => ({
   custom_metric: s.customMetric,
   rep_range: s.repRange,
 });
+
+const withoutEmpty = (s: SetBody) =>
+  Object.fromEntries(Object.entries(s).filter(([, v]) => v !== null)) as unknown as UpdateSetBody;
 
 const exerciseBody = (e: RoutineExercise): ExerciseBody => ({
   exercise_template_id: e.templateId,
@@ -101,13 +105,14 @@ export function plannedTarget(home: Routine, plan: Plan): RoutineExercise[] {
 /**
  * `folder_id` is left out: Hevy's spec lists it, but another client reports PUT rejects it. The
  * readback checks the folder instead. `notes` is only sent when Hevy returned it, never guessed.
+ * Empty set fields are left out, because PUT answers 400 to a null `rep_range`. POST accepts it.
  */
 export function updateBody(home: Routine, exercises: RoutineExercise[]): UpdateRoutineBody {
   return {
     routine: {
       title: home.title,
       ...(home.notes === undefined ? {} : { notes: home.notes }),
-      exercises: exercises.map(exerciseBody),
+      exercises: exercises.map(exerciseBody).map((e) => ({ ...e, sets: e.sets.map(withoutEmpty) })),
     },
   };
 }

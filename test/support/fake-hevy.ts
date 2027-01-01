@@ -1,5 +1,6 @@
 /**
- * SIMULATED Hevy. Built from the public OpenAPI file and OAuth guide as read on 2026-12-30.
+ * SIMULATED Hevy. Built from the public OpenAPI file and OAuth guide as read on 2026-12-30, then
+ * corrected where a real account answered differently (docs/HEVY_CONTRACT.md lists where).
  * Passing against this proves Mort's logic, never that the real service behaves the same way.
  */
 import { randomUUID } from 'node:crypto';
@@ -50,7 +51,7 @@ export async function startFakeHevy(port = 0) {
     exercises: r.exercises.map((e, index) => ({
       index, title: TEMPLATES.find((t) => t.id === e.exercise_template_id)?.title ?? 'Unknown', rest_seconds: e.rest_seconds,
       notes: e.notes.join('\n') || null, pinned_notes: e.notes.map((content) => ({ id: randomUUID(), content, created_at: r.updated_at })),
-      exercise_template_id: e.exercise_template_id, superset_id: e.superset_id, sets: e.sets.map((s, i) => ({ index: i, ...s })),
+      exercise_template_id: e.exercise_template_id, superset_id: e.superset_id, sets: e.sets.map(({ rep_range, ...s }, i) => ({ index: i, ...s, ...(rep_range ? { rep_range } : {}) })),
     })),
     ...r.raw,
   });
@@ -70,13 +71,24 @@ export async function startFakeHevy(port = 0) {
       if (!Array.isArray(sets) || sets.length === 0) return null;
       for (const s of sets) {
         if (!only(s, ['type', 'weight_kg', 'reps', 'distance_meters', 'duration_seconds', 'custom_metric', 'rep_range'])) return null;
-        if (!whole(s.reps) || !whole(s.distance_meters) || !whole(s.duration_seconds)) return null;
+        // No set field is listed as required, so a missing one is fine.
+        if (![s.reps, s.distance_meters, s.duration_seconds].every((v) => whole(v ?? null))) return null;
       }
       const notes = ((e.pinned_notes ?? []) as { content: string }[]).map((n) => n.content);
-      exercises.push({ exercise_template_id: e.exercise_template_id as string, superset_id: e.superset_id as number | null, rest_seconds: e.rest_seconds as number | null, notes, sets: structuredClone(sets) });
+      exercises.push({ exercise_template_id: e.exercise_template_id as string, superset_id: e.superset_id as number | null, rest_seconds: e.rest_seconds as number | null, notes, sets: sets.map((s) => ({ ...set(null, null), ...structuredClone(s) })) });
     }
     return { title: r.title, folder_id: (r.folder_id as number | null | undefined) ?? null, notes: r.notes as string | null | undefined, exercises };
   }
+
+  /**
+   * PUT refuses a null `rep_range`, though the spec allows it. That is reported for `rep_range` only;
+   * refusing every null set field here makes sure Mort sends none.
+   */
+  const nullInSets = (raw: unknown): string | null => {
+    const exercises = (raw as { routine?: { exercises?: { sets?: Record<string, unknown>[] }[] } } | null)?.routine?.exercises ?? [];
+    const field = exercises.flatMap((e) => e.sets ?? []).flatMap((s) => Object.keys(s).filter((k) => s[k] === null))[0];
+    return field === undefined ? null : `Expected ${field === 'rep_range' ? 'object' : 'number'}, received null`;
+  };
 
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://fake');
@@ -171,6 +183,8 @@ export async function startFakeHevy(port = 0) {
     }
     if (method === 'PUT' && id) {
       if (!found) return json(404, { error: 'Routine doesn\'t exist or doesn\'t belong to the user' });
+      const refused = nullInSets(body);
+      if (refused) return json(400, { error: refused });
       const b = readBody(body, method);
       if (!b) return json(400, { error: 'Invalid request body' });
       Object.assign(found, { title: b.title, exercises: b.exercises, updated_at: tick() });
