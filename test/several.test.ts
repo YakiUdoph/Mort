@@ -196,12 +196,47 @@ test('one uneven change says exactly which set comes, and an exercise that stays
   const review = await check();
   assert.match(dock(review), /Goblet Squat \(Kettlebell\): 3 to 4 sets New set: 2 reps, 24 kg \(52\.9 lb\)\. Nothing else changes\./);
   assert.match(dock(await b.submit(review, /apply$/)), /Goblet Squat \(Kettlebell\) now has 4 sets at 24 kg/);
-  // Main and home have the same row here, with 30, 30 and 32.5 kg. A new set could be any of those.
-  t.hevy.edit(main, (r) => { r.exercises[2]!.sets.push(set(32.5, 8)); });
-  assert.match(dock(await check()), /Needs you: Dumbbell Row Your working sets here don’t all have the same weight, so Mort can’t tell which weight a new set should have\. You can change it in Hevy\./);
-  t.hevy.edit(main, (r) => { r.exercises[2]!.sets.splice(-2); });
+  t.hevy.edit(main, (r) => { r.exercises[2]!.sets.pop(); });
   await b.submit(await check(), /apply$/);
   assert.deepEqual(shape(there, 2), [['warmup', 15, 12], ['normal', 30, 10], ['normal', 30, 10]]);
+});
+
+test('an exercise that isn\'t swapped gets main\'s new sets as they are, and the preview says which', async () => {
+  const there = await linkUp();
+  const before = structuredClone(there.exercises);
+  t.hevy.edit(main, (r) => { r.exercises[2]!.sets.push(set(35, 6)); });
+  const review = await check();
+  assert.match(dock(review), /Dumbbell Row: 3 to 4 sets New set: 6 reps, 35 kg \(77\.2 lb\)\. Nothing else changes\./);
+  assert.equal(t.hevy.writes().length, 0, 'nothing before Apply');
+  assert.match(dock(await b.submit(review, /apply$/)), /Saved and checked Dumbbell Row now has 4 sets\./);
+  assert.deepEqual(there.exercises[2], main.exercises[2]);
+  for (const row of [0, 1, 3, 4, 5]) assert.deepEqual(there.exercises[row], before[row], 'the rest is as it was');
+  assert.match(dock(await check()), /is up to date/);
+
+  t.hevy.edit(main, (r) => { r.exercises[2]!.sets.push(set(35, 6), set(25, 12)); r.exercises[5]!.sets.push(set(null, 10), set(null, 10)); r.exercises[3]!.sets.push(set(110, 2)); });
+  const more = await check();
+  assert.match(dock(more), /3 exercises change Each one is marked above\. Nothing else changes\./);
+  assert.match(plain(more.text), /New sets: 6 reps, 35 kg \(77\.2 lb\), then 12 reps, 25 kg \(55\.1 lb\)\./);
+  assert.match(plain(more.text), /2 new sets, each 10 reps, bodyweight\./);
+  assert.match(plain(more.text), /New set: 2 reps, 24 kg \(52\.9 lb\)\./, 'the swapped one keeps its own weight');
+  await b.submit(more, /apply$/);
+  assert.deepEqual([there.exercises[2], there.exercises[5]], [main.exercises[2], main.exercises[5]]);
+  assert.equal(t.hevy.writes().length, 2);
+});
+
+test('an exercise that isn\'t swapped, with a weight changed here or an earlier one in main: as before', async () => {
+  const there = await linkUp();
+  t.hevy.edit(there, (r) => { r.exercises[2]!.sets.at(-1)!.weight_kg = 30; });
+  t.hevy.edit(main, (r) => { r.exercises[2]!.sets.push(set(35, 6)); });
+  assert.match(dock(await check()), /New set: 6 reps, 30 kg \(66\.1 lb\)\./, 'one weight here, so that one');
+  t.hevy.edit(there, (r) => { r.exercises[2]!.sets.at(-1)!.weight_kg = 35; });
+  const ask = /Needs you: Dumbbell Row Your working sets here don’t all have the same weight, so Mort can’t tell which weight a new set should have\. You can change it in Hevy\./;
+  assert.match(dock(await check()), ask);
+  t.hevy.edit(there, (r) => { r.exercises[2]!.sets.at(-1)!.weight_kg = 32.5; });
+  assert.match(dock(await check()), /New set: 6 reps, 35 kg/, 'put back, so it matches again');
+  t.hevy.edit(main, (r) => { r.exercises[2]!.sets[1]!.weight_kg = 32.5; });
+  assert.match(dock(await check()), ask);
+  assert.equal(t.hevy.writes().length, 0);
 });
 
 test('warm-ups changed in main are mentioned and left alone; drop sets need the lifter', async () => {

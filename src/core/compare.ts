@@ -1,5 +1,5 @@
 import type { Routine, RoutineExercise, RoutineSet } from '../hevy/types.ts';
-import { REP_TYPES, hasOtherTarget, oneWeight, resize, sameExercise, sameRxList, sameWeight, specials, warmups, working } from './content.ts';
+import { REP_TYPES, fingerprint, hasOtherTarget, oneWeight, resize, sameExercise, sameRxList, sameSets, sameWeight, specials, warmups, working } from './content.ts';
 
 /** One exercise pairing the lifter confirmed, with both sides as last confirmed. */
 export interface LinkRow {
@@ -16,8 +16,11 @@ export type Choices = Record<string, Choice>;
 
 export type Outcome =
   | { kind: 'unchanged' }
-  /** `from` and `to` count working sets. `sets` is everything the home exercise would have. */
-  | { kind: 'propose'; from: number; to: number; sets: RoutineSet[] }
+  /**
+   * `from` and `to` count working sets. `sets` is everything the home exercise would have.
+   * `fromMain` marks new sets that come over as they are, weight included.
+   */
+  | { kind: 'propose'; from: number; to: number; sets: RoutineSet[]; fromMain?: true }
   /** Both sides already agree. Nothing to write, only the baseline moves. */
   | { kind: 'converged' }
   /** Changed at home only. It stays as the lifter left it. */
@@ -83,6 +86,16 @@ function match(side: 'main' | 'home', rows: { rowId: string; was: RoutineExercis
 
 const withoutWarmups = (e: RoutineExercise) => e.sets.filter((s) => s.type !== 'warmup');
 
+/**
+ * The sets main got at the end, when they can come over as they are. That takes an exercise that isn't
+ * swapped, a copy that still has the sets main had, and no change to those sets in main.
+ */
+function newInMain(row: LinkRow, main: RoutineExercise, home: RoutineExercise): RoutineSet[] {
+  const [was, now] = [working(row.source), working(main)];
+  const clear = !row.swapped && sameSets(working(home), was) && sameSets(now.slice(0, was.length), was);
+  return clear ? now.slice(was.length) : [];
+}
+
 function compareRow(row: LinkRow, main: RoutineExercise, home: RoutineExercise, choice?: Choice): Outcome {
   const [was, now] = [working(row.source), working(main)];
   const [m0, m1, h0, h1] = [was.length, now.length, working(row.target).length, working(home).length];
@@ -115,6 +128,9 @@ function compareRow(row: LinkRow, main: RoutineExercise, home: RoutineExercise, 
   if (m1 < h1 && oneWeight(working(home)) === undefined && was.slice(0, both).some((s, i) => !sameWeight(s.weightKg, now[i]!.weightKg))) {
     return manual('The weights changed in your main routine too, so Mort can’t tell which set to remove here.');
   }
+
+  const added = newInMain(row, main, home);
+  if (added.length > 0) return choice === 'home' ? { kind: 'keep_home' } : { kind: 'propose', from: h1, to: m1, sets: [...home.sets, ...added], fromMain: true };
 
   const sets = resize(home, now);
   const propose = (): Outcome => (typeof sets === 'string' ? manual(sets) : { kind: 'propose', from: h1, to: m1, sets });
@@ -153,6 +169,13 @@ export function compare(rows: LinkRow[], main: Routine, home: Routine, choices: 
   if (m.reordered) notices.push('The exercise order changed in main. Not copied.');
   return { rows: plans, blockers: [...m.problems, ...h.problems], notices };
 }
+
+/**
+ * What a preview is based on in main. New sets that come over as they are leave a mark, because the plan is worked
+ * out again on Apply, and a preview from before Mort did that showed other sets.
+ */
+export const basis = (main: Routine, plan: Plan): string =>
+  `${fingerprint(main)}${plan.rows.some((r) => r.outcome.kind === 'propose' && r.outcome.fromMain) ? '+sets' : ''}`;
 
 /** Moves the confirmed baseline forward for the rows that were settled. Other rows keep their old one. */
 export function advance(rows: LinkRow[], plan: Plan, settled: Set<string>, main: Routine, home: Routine): LinkRow[] {

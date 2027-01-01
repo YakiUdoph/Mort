@@ -1,4 +1,4 @@
-import { advance, compare, settledRows } from './core/compare.ts';
+import { advance, basis, compare, settledRows } from './core/compare.ts';
 import type { Choices, LinkRow, Plan } from './core/compare.ts';
 import { diffRoutine, exercisesKey, fingerprint } from './core/content.ts';
 import { createBody, draftTarget, plannedTarget, unwritable, updateBody } from './core/payload.ts';
@@ -143,7 +143,7 @@ export class Service {
       if (kinds.has('propose') || kinds.has('keep_home')) {
         operationId = this.#store.preview(ownerId, {
           kind: 'update', linkId: link.id, choices,
-          sourceFingerprint: fingerprint(main), targetFingerprint: fingerprint(home),
+          sourceFingerprint: basis(main, plan), targetFingerprint: fingerprint(home),
         });
       } else if (kinds.has('converged')) {
         // Nothing to approve: both routines already say the same thing.
@@ -263,11 +263,11 @@ export class Service {
     const link = this.#store.link(op.ownerId);
     if (!link || link.id !== change.linkId) throw new Stop('The link changed after this preview.');
     const { main, home } = await this.#readPair(op.ownerId, link);
-    if (fingerprint(main) !== change.sourceFingerprint || fingerprint(home) !== change.targetFingerprint) {
+    const plan = compare(link.rows, main, home, change.choices);
+    if (basis(main, plan) !== change.sourceFingerprint || fingerprint(home) !== change.targetFingerprint) {
       this.#store.setOperation(op, 'stale', ['One of the routines changed after this preview.']);
       return [];
     }
-    const plan = compare(link.rows, main, home, change.choices);
     if (plan.blockers.length) throw new Stop(...plan.blockers);
     const settled = settledRows(plan);
 

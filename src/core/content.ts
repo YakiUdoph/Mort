@@ -54,6 +54,10 @@ export const sameWeight = (a: number | null, b: number | null) =>
 export const oneWeight = (sets: RoutineSet[]): number | null | undefined =>
   (sets.every((s) => sameWeight(s.weightKg, sets[0]!.weightKg)) ? sets[0]?.weightKg : undefined);
 
+/** The same reps and the same weight, set by set. */
+export const sameSets = (a: RoutineSet[], b: RoutineSet[]) =>
+  sameRxList(a, b) && a.every((s, i) => sameWeight(s.weightKg, b[i]!.weightKg));
+
 const allAlike = (sets: RoutineSet[]) => sets.every((s) => sameRx(s, sets[0]!));
 
 /**

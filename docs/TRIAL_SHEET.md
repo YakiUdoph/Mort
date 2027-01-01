@@ -17,7 +17,7 @@ The third question decides whether copying set counts alone is enough. The last 
 
 **The routine for both methods**
 
-Six exercises, four of them done differently at the second place. The first has two warm-ups and three working sets, the last one heavier with fewer reps. At least one has a rep range, and two are in a superset. None has a drop set.
+Six exercises, four of them done differently at the second place. The first has two warm-ups and three working sets, the last one heavier with fewer reps. One of the two that stay the same has a heavier last set. At least one has a rep range, and two are in a superset. None has a drop set.
 
 **Tasks.** Swap the order of the methods for every second person. A failed or slower attempt counts.
 
@@ -38,8 +38,9 @@ Six exercises, four of them done differently at the second place. The first has 
 | Could they tell which exercises were done? | |
 | Did they go back to change an earlier one, and was it as they left it? | |
 | On the review, did they notice that main's warm-ups aren't copied to a swapped exercise? Is that what they want? | |
-| Add a set with other reps in main. Is the new set Mort suggests the one they'd do at home? | |
-| Change the weight of one set in the copy, then add a set in main. Mort stops and says why. Do they know what to do? | |
+| Add a set with other reps to a swapped exercise in main. Is the new set Mort suggests the one they'd do at home? | |
+| Add a heavier set to an exercise they didn't swap. Before they tap Apply, can they say which reps and weight are coming? Is that the set they'd do at the second place? | |
+| Change the weight of one set of a swapped exercise in the copy, then add a set in main. Mort stops and says why. Do they know what to do? | |
 | After saving on a phone: do they see their exercise, and the line about refreshing Hevy? | |
 
 **After**

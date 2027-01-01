@@ -67,5 +67,12 @@ export function changedSets(before: RoutineExercise, after: RoutineSet[]): strin
   return `${moved.length === 1 ? 'The last set goes' : `The last ${moved.length} sets go`}: ${what}.`;
 }
 
+/** New sets that come over from main as they are. Always says the reps and the weight of each. */
+export function newSets(sets: RoutineSet[], type: string): string {
+  const each = sets.map((s) => `${reps([s])}, ${weights([s], type)}`);
+  if (sets.length === 1) return `New set: ${each[0]}.`;
+  return new Set(each).size === 1 ? `${sets.length} new sets, each ${each[0]}.` : `New sets: ${each.join(', then ')}.`;
+}
+
 /** Long names get smaller type, so they stay inside their half of the screen. */
 export const size = (name: string) => (name.length > 44 ? 'longer' : name.length > 20 ? 'long' : '');

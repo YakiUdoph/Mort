@@ -1,7 +1,7 @@
 // FIXTURE TESTS. Pure comparison logic on made-up routines.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { compare } from '../src/core/compare.ts';
+import { basis, compare } from '../src/core/compare.ts';
 import type { Choices, LinkRow } from '../src/core/compare.ts';
 import { plannedTarget, updateBody } from '../src/core/payload.ts';
 import type { Routine, RoutineExercise, RoutineSet } from '../src/hevy/types.ts';
@@ -141,6 +141,71 @@ test('taking a set out of uneven home weights asks when it isn\'t clear which on
   assert.equal(change(sets, times(3, s(30)), sets.slice(1)).kind, 'propose', 'with one weight here it makes no difference');
 });
 
+/** An exercise that isn't swapped and was the same on both sides, then as it is now. */
+const unswapped = (was: RoutineSet[], now: RoutineSet[], nowHome = was, choices: Choices = {}) =>
+  only(ex('row', now), ex('row', nowHome), choices, link([[ex('row', was), ex('row', was)]]));
+const list = (sets: RoutineSet[]) => sets.map((x) => [x.type, x.weightKg, x.reps]);
+const uneven = [s(30, 10), s(30, 10), s(32.5, 8)];
+const NO_WEIGHT = /don’t all have the same weight, so Mort can’t tell which weight a new set should have/;
+
+test('not swapped, same sets on both sides: main\'s new sets come over as they are', () => {
+  for (const [was, added] of [
+    [uneven, [s(35, 6)]], [uneven, [s(32.5, 8)]], [uneven, [s(35, 6), s(25, 12)]],
+    [times(3, s(80)), [s(85)]], [times(3, s(80)), [s(80)]], [times(3, s(80)), [s(85, 5), s(60, 12)]],
+    [times(3, s(null, 10)), [s(10, 6)]], [times(2, s(40, null, { repRange: { start: 6, end: 10 } })), [s(45, null, { repRange: { start: 4, end: 6 } })]],
+  ] as const) {
+    const now = [...was, ...added];
+    assert.deepEqual(unswapped([...was], now), { kind: 'propose', from: was.length, to: now.length, sets: now, fromMain: true });
+    assert.equal(unswapped([...was], now, [...was], { r0: 'home' }).kind, 'keep_home');
+  }
+  const own = [warm(15), ...uneven, warm(10)];
+  assert.deepEqual(after(unswapped([warm(20), ...uneven], [...uneven, s(35, 6)], own)), list([...own, s(35, 6)]), 'warm-ups don\'t matter and stay where they are');
+  assert.equal(unswapped(uneven, [...uneven, s(35, 6)], [s(30.009, 10), s(30, 10), s(32.5, 8)]).kind, 'propose', 'rounded pounds are the same weight');
+});
+
+test('a copy that had other sets before, and now has the ones main had, counts as the same', () => {
+  const rows = link([[ex('row', uneven), ex('row', uneven.slice(0, 2))]]);
+  assert.deepEqual(after(only(ex('row', [...uneven, s(35, 6)]), ex('row', uneven), {}, rows)), list([...uneven, s(35, 6)]));
+  assert.equal(only(ex('row', [...uneven, s(35, 6)]), ex('row', uneven.slice(0, 2)), {}, rows).kind, 'propose', 'the earlier rule still applies to the shorter one');
+  assert.deepEqual(after(only(ex('row', [...uneven, s(35, 6)]), ex('row', uneven.slice(0, 2)), {}, rows)), list([s(30, 10), s(30, 10), s(30, 8), s(30, 6)]));
+});
+
+test('not swapped, but the weight or reps were changed in the copy: as before', () => {
+  const even = times(3, s(80));
+  assert.deepEqual(unswapped(even, [...even, s(85)], times(3, s(75))), { kind: 'propose', from: 3, to: 4, sets: times(4, s(75)) }, 'your own weight');
+  assert.match(String(after(unswapped(even, [...even, s(85)], [s(80), s(80), s(75)]))), NO_WEIGHT);
+  assert.match(String(after(unswapped(uneven, [...uneven, s(35, 6)], [s(30, 10), s(30, 10), s(35, 8)]))), NO_WEIGHT);
+  assert.match(String(after(unswapped(uneven, [...uneven, s(35, 6)], [s(30.02, 10), s(30, 10), s(32.5, 8)]))), NO_WEIGHT, 'more than rounding');
+  assert.deepEqual(unswapped(even, [...even, s(85)], times(3, s(80, 12))), { kind: 'propose', from: 3, to: 4, sets: times(4, s(80, 12)) }, 'your own reps');
+  assert.equal(unswapped(even, [...even, s(85)], times(2, s(80))).kind, 'conflict', 'another number of sets');
+});
+
+test('not swapped, but main\'s earlier sets changed too: as before', () => {
+  const even = times(3, s(80));
+  assert.deepEqual(unswapped(even, times(4, s(85))), { kind: 'propose', from: 3, to: 4, sets: times(4, s(80)) }, 'the weight here is kept');
+  assert.match(String(after(unswapped(uneven, [s(32.5, 10), s(32.5, 10), s(35, 8), s(35, 6)]))), NO_WEIGHT);
+  assert.match(String(after(unswapped([s(30), s(30), s(32.5)], [s(30), s(30), s(30), s(32.5)]))), NO_WEIGHT, 'put in before the last one');
+  assert.match(String(after(unswapped(uneven, [s(30, 12), ...uneven.slice(1), s(35, 6)]))), /Both the reps and the set count changed/);
+  assert.deepEqual(after(unswapped(uneven, uneven.slice(0, 2))), list(uneven.slice(0, 2)), 'one fewer');
+  const drop = s(20, 12, { type: 'dropset' });
+  assert.match(String(after(unswapped([...uneven, drop], [...uneven, drop, s(35, 6)]))), /drop set or a failure set/);
+});
+
+test('swapped, even with the very same sets on both sides: as before', () => {
+  assert.match(String(after(change(uneven, uneven, [...uneven, s(35, 6)]))), NO_WEIGHT);
+  const even = times(3, s(80));
+  assert.deepEqual(change(even, even, [...even, s(85, 5)]), { kind: 'propose', from: 3, to: 4, sets: [...even, s(80, 5)] });
+});
+
+test('a preview says so when new sets come over as they are', () => {
+  const at = (now: RoutineSet[]) => {
+    const main = routine('main', [ex('row', now)]);
+    return [main, compare(link([[ex('row', uneven), ex('row', uneven)]]), main, routine('home', [ex('row', uneven)]))] as const;
+  };
+  assert.match(basis(...at([...uneven, s(35, 6)])), /^[0-9a-f]{64}\+sets$/);
+  assert.match(basis(...at(uneven.slice(0, 2))), /^[0-9a-f]{64}$/);
+});
+
 test('warm-ups: never counted, never touched here, and a change in main is only reported', () => {
   const was = [warm(40), warm(60, 5), s(80), s(80), s(80)];
   const there = [warm(10), ...times(3, s(30))];
@@ -189,4 +254,7 @@ test('a link stored by the earlier version is read as before', () => {
   const plan = run([more, sources[1]!], targets, {}, stored);
   assert.deepEqual(plan.rows[0]!.outcome, { kind: 'propose', from: 3, to: 4, sets: times(4, s(12, null, { repRange: { start: 8, end: 12 } })) });
   assert.deepEqual(plannedTarget(routine('home', targets), plan)[1], targets[1], 'its warm-up stays where it is');
+  const press = { ...sources[1]!, sets: [...sources[1]!.sets, s(45, 3)] };
+  const heavier = run([sources[0]!, press], targets, {}, stored);
+  assert.deepEqual(plannedTarget(routine('home', targets), heavier), [targets[0], { ...targets[1]!, sets: [...targets[1]!.sets, s(45, 3)] }], 'not swapped, 40 and 42.5 kg');
 });

@@ -7,7 +7,7 @@ import type { Html } from './html.ts';
 import { READING, busy, list, message, post, token } from './layout.ts';
 import type { Chrome } from './layout.ts';
 import { exercisesKey, oneWeight, sameRxList, specials, warmups, working } from '../core/content.ts';
-import { changedSets, counted, plates, prescription, size, uncounted } from './parts.ts';
+import { changedSets, counted, newSets, plates, prescription, size, uncounted } from './parts.ts';
 import { KEEP, nameOf, setupUrl } from './setup.ts';
 import { load } from './units.ts';
 
@@ -114,8 +114,12 @@ const createRows = (change: CreateChange): Row[] => change.sourceExercises.map((
   return { main, home, mainType: change.types[main.templateId] ?? '', homeType: change.types[home.templateId] ?? '' };
 });
 
-/** The sentence about one exercise. Empty when its plates already say it all. */
-function say(o: Outcome, mainExercise: RoutineExercise, homeExercise: RoutineExercise): string {
+/** Which sets come or go. Empty when the plates already say it all. */
+const moved = (o: Extract<Outcome, { kind: 'propose' }>, home: RoutineExercise, type: string): string =>
+  (o.fromMain ? newSets(o.sets.slice(home.sets.length), type) : changedSets(home, o.sets));
+
+/** The sentence about one exercise. Empty when there is nothing to add. */
+function say(o: Outcome, mainExercise: RoutineExercise, homeExercise: RoutineExercise, type: string): string {
   const [main, home] = [count(mainExercise), count(homeExercise)];
   const special = sameSpecials(mainExercise, homeExercise) ? '' : 'The drop sets or failure sets are different. Mort leaves those to you.';
   switch (o.kind) {
@@ -126,7 +130,7 @@ function say(o: Outcome, mainExercise: RoutineExercise, homeExercise: RoutineExe
     case 'conflict': return `Before: main ${o.priorMain}, here ${o.priorHome}. Now: main ${o.main}, here ${o.home}.`;
     // Only shown when the counts differ, and that only happens after the lifter chose to keep home.
     case 'unchanged': return `${main === home ? '' : `You chose to keep this one at ${counted(home, 'set')}. Main has ${main}. `}${special}`.trim();
-    case 'propose': return changedSets(homeExercise, o.sets);
+    case 'propose': return moved(o, homeExercise, type);
   }
 }
 
@@ -160,20 +164,21 @@ function askOne(r: RowPlan, sentence: string): { title: string; text: string; bu
 export function checked(c: Chrome, k: Check): Html {
   const { link, main, home, plan } = k;
   const types = new Map(link.rows.map((r) => [r.rowId, r]));
+  const homeType = (r: RowPlan) => types.get(r.rowId)?.targetType ?? '';
   const blocked = [...plan.blockers, ...k.refusals];
   const sides = (r: RowPlan) => [main.exercises[r.sourceIndex]!, home.exercises[r.targetIndex]!] as const;
   const differs = (r: RowPlan) => count(sides(r)[0]) !== count(sides(r)[1]) || !sameSpecials(...sides(r));
   const waiting = plan.rows.filter(pending);
-  const proposed = plan.rows.flatMap((r) => (r.outcome.kind === 'propose' ? [{ ...r, ...r.outcome }] : []));
+  const proposed = plan.rows.flatMap((r) => (r.outcome.kind === 'propose' ? [{ ...r, outcome: r.outcome }] : []));
   const kept = plan.rows.filter((r) => r.outcome.kind === 'keep_home');
   const inDock = blocked.length === 0 && waiting.length === 1 && !k.operationId;
 
   const rows = [...plan.rows].sort((a, b) => a.sourceIndex - b.sourceIndex).map((r): Row => {
     // With one change the dock already says which sets come or go.
-    const sentence = r.outcome.kind === 'propose' && proposed.length === 1 ? '' : say(r.outcome, ...sides(r));
+    const sentence = r.outcome.kind === 'propose' && proposed.length === 1 ? '' : say(r.outcome, ...sides(r), homeType(r));
     return {
       main: sides(r)[0], home: sides(r)[1],
-      mainType: types.get(r.rowId)?.sourceType ?? '', homeType: types.get(r.rowId)?.targetType ?? '',
+      mainType: types.get(r.rowId)?.sourceType ?? '', homeType: homeType(r),
       to: r.outcome.kind === 'propose' && blocked.length === 0 ? r.outcome.to : undefined,
       tell: sentence === '' ? null : html`${pending(r) && html`<b>${r.outcome.kind === 'manual' ? 'Needs you' : 'Both changed'}: ${r.targetTitle}</b> `}${sentence}${!inDock && choose(r)}`,
     };
@@ -189,14 +194,14 @@ export function checked(c: Chrome, k: Check): Html {
   if (blocked.length > 0) {
     bottom = dock('Mort stopped here and changed nothing', 'The reason is at the top. Fix it in Hevy and check again, or unlink and set up again.', checkAgain(c, 'Check again'), 'alert');
   } else if (inDock) {
-    const one = askOne(waiting[0]!, say(waiting[0]!.outcome, ...sides(waiting[0]!)));
+    const one = askOne(waiting[0]!, say(waiting[0]!.outcome, ...sides(waiting[0]!), homeType(waiting[0]!)));
     bottom = dock(one.title, one.text, choices(one.buttons));
   } else if (k.operationId) {
     const first = proposed[0];
     const weight = first && oneWeight(working(sides(first)[1]));
     const [title, text] = proposed.length === 1 && first
-      ? [`${first.targetTitle}: ${first.from} to ${first.to} sets`, `${changedSets(sides(first)[1], first.sets) || (weight == null ? '' : `${load(weight)} is kept.`)} Nothing else changes.`.trim()]
-      : proposed.length > 1 ? [`${proposed.length} exercises change`, 'Each one is marked above. Your weights are kept, and nothing else changes.']
+      ? [`${first.targetTitle}: ${first.outcome.from} to ${first.outcome.to} sets`, `${moved(first.outcome, sides(first)[1], homeType(first)) || (weight == null ? '' : `${load(weight)} is kept.`)} Nothing else changes.`.trim()]
+      : proposed.length > 1 ? [`${proposed.length} exercises change`, `Each one is marked above. ${proposed.some((r) => r.outcome.fromMain) ? 'Nothing' : 'Your weights are kept, and nothing'} else changes.`]
       : [kept.length === 1 ? `Keep ${kept[0]!.targetTitle} as it is?` : `Keep ${kept.length} exercises as they are?`, 'This doesn’t change anything in Hevy.'];
     bottom = dock(title, waiting.length ? `${text} ${counted(waiting.length, 'other exercise')} still ${waiting.length === 1 ? 'needs' : 'need'} you.` : text,
       html`${notNow}${post(c, `/op/${k.operationId}/apply`, proposed.length ? 'Apply change' : 'Confirm', proposed.length ? { busy: SAVING } : {})}`);
